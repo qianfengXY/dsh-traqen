@@ -1,0 +1,87 @@
+{
+  "name": "dsh-yuanwei",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "按图寻源：按需全量分析已提交 Java 工程，展示阶段进度；打开只读结果，自动更新默认关闭。",
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "core.js",
+    "analysis-engine.js",
+    "preferences.js",
+    "run-history.js",
+    "models.js",
+    "ai-features.js",
+    "feature-groups.js",
+    "feature-updates.js",
+    "feature-evolution.js",
+    "pending-projection.js",
+    "pending_projection.py",
+    "evolution-budget.js",
+    "patch-contracts.js",
+    "failure-audit.js",
+    "scope_signatures.py",
+    "progress.js",
+    "stage-watch.js",
+    "group-scheduler.js",
+    "stage_events.py",
+    "partial_features.py",
+    "feature_groups.py",
+    "group_bridge.py",
+    "source-rules.json",
+    "feature_reuse.py",
+    "product_incremental.py",
+    "ai_bridge.py",
+    "analysis_bridge.py",
+    "client.js",
+    "client-delivery.js",
+    "snapshot.py",
+    "generate_plugin.py",
+    "prepare-runtime.py",
+    "runtime/traqen-java.jar",
+    "runtime/manifest.json",
+    "runtime/viewer",
+    "runtime/docbinding",
+    "runtime/incremental",
+    "runtime/contract",
+    "cordis.patch.yml",
+    "locale",
+    "assets",
+    "README.md",
+    "icon.svg",
+    "view-preferences.js",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "third_party_licenses"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "license": "MIT"
+}

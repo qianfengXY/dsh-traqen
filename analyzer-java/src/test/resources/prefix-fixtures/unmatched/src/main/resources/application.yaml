@@ -1,0 +1,4 @@
+# No deployment override
+yudao:
+  web:
+    unused: true

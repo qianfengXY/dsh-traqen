@@ -1,0 +1,197 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ],
+    "lombokConfigs" : [ {
+      "file" : "lombok.config",
+      "sha256" : "cef77f6e12c36c1efc67602e98e6012c742c9a2ccc552dc0df3334b670a024ef"
+    }, {
+      "file" : "src/main/java/demo/renamed/lombok.config",
+      "sha256" : "aebe8f06acaf2f84774c7d98b6020d77d0df3051e952c32f7ddcde13f2b6a512"
+    } ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /lombok-log",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/lombok-log",
+    "pathResolved" : true,
+    "declaredPath" : "/lombok-log",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:demo.Conflict#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Conflict",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Conflict.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 9
+    }
+  }, {
+    "id" : "java:demo.DefaultLog#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.DefaultLog",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/DefaultLog.java",
+      "startLine" : 5,
+      "endLine" : 12
+    }
+  }, {
+    "id" : "java:demo.renamed.Renamed#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.renamed.Renamed",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/renamed/Renamed.java",
+      "startLine" : 5,
+      "endLine" : 10
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /lombok-log",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Conflict#run()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.DefaultLog#run()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.renamed.Renamed#run()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "LOMBOK_LOG_FIELD_CONFLICT",
+    "message" : "Lombok logger field already exists; no logger field is generated.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Conflict.java",
+      "startLine" : 3,
+      "endLine" : 7
+    }
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Conflict.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "expression" : "log.info(\"not a logger\")",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/DefaultLog.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "expression" : "log.missing(\"must stay unresolved\")",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/DefaultLog.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "expression" : "log.info(1)",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/renamed/Renamed.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "expression" : "log.info(\"not the configured name\")",
+    "reason" : "RECEIVER_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/renamed/Renamed.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "expression" : "Renamed.audit.info(\"not static\")",
+    "reason" : "RECEIVER_TYPE_UNRESOLVED"
+  } ]
+}

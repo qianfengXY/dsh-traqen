@@ -1,0 +1,391 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /dispatch",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/dispatch",
+    "pathResolved" : true,
+    "declaredPath" : "/dispatch",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    } ]
+  }, {
+    "id" : "java:demo.Absent#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Absent",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Absent.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Controller#dispatch()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "dispatch",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 22
+    }
+  }, {
+    "id" : "java:demo.Controller#implicit()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "implicit",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 24,
+      "endLine" : 24
+    }
+  }, {
+    "id" : "java:demo.Controller#local()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "local",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 23,
+      "endLine" : 23
+    }
+  }, {
+    "id" : "java:demo.Controller#overloaded(int)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "overloaded",
+    "paramTypes" : [ "int" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 26,
+      "endLine" : 26
+    }
+  }, {
+    "id" : "java:demo.Controller#overloaded(java.lang.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "overloaded",
+    "paramTypes" : [ "java.lang.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 25,
+      "endLine" : 25
+    }
+  }, {
+    "id" : "java:demo.Multi#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Multi",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Multi.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.MultiA#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.MultiA",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/MultiA.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.MultiB#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.MultiB",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/MultiB.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Parent#inherited()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Parent",
+    "methodName" : "inherited",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Parent.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Single#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Single",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Single.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.SingleImpl#work()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.SingleImpl",
+    "methodName" : "work",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/SingleImpl.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Utility#ping()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Utility",
+    "methodName" : "ping",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Utility.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Worker#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Worker",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Worker.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /dispatch",
+    "to" : "java:demo.Controller#dispatch()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Absent#work()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 19,
+      "endLine" : 19
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Controller#implicit()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Controller#local()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 11,
+      "endLine" : 11
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Controller#overloaded(int)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 16,
+      "endLine" : 16
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Controller#overloaded(java.lang.String)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 15,
+      "endLine" : 15
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Multi#work()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 18,
+      "endLine" : 18
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Parent#inherited()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Single#work()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 17,
+      "endLine" : 17
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Utility#ping()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 13,
+      "endLine" : 13
+    }
+  }, {
+    "from" : "java:demo.Controller#dispatch()",
+    "to" : "java:demo.Worker#run()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 21,
+      "endLine" : 21
+    }
+  }, {
+    "from" : "java:demo.Multi#work()",
+    "to" : "java:demo.MultiA#work()",
+    "kind" : "implemented_by",
+    "origin" : "derived",
+    "certainty" : "ambiguous",
+    "evidence" : {
+      "file" : "src/main/java/demo/MultiA.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Multi#work()",
+    "to" : "java:demo.MultiB#work()",
+    "kind" : "implemented_by",
+    "origin" : "derived",
+    "certainty" : "ambiguous",
+    "evidence" : {
+      "file" : "src/main/java/demo/MultiB.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Single#work()",
+    "to" : "java:demo.SingleImpl#work()",
+    "kind" : "implemented_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/SingleImpl.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Worker#run()",
+    "to" : "java:demo.Parent#inherited()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Worker.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "INTERFACE_IMPLEMENTATION_MISSING",
+    "message" : "No source implementation was resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Absent.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  } ]
+}

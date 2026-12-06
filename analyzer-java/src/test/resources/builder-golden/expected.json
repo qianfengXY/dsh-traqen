@@ -1,0 +1,84 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /builder",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/builder",
+    "pathResolved" : true,
+    "declaredPath" : "/builder",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 4,
+      "endLine" : 4
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 4,
+      "endLine" : 4
+    } ]
+  }, {
+    "id" : "java:demo.Controller#consume(demo.Controller.Item)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "consume",
+    "paramTypes" : [ "demo.Controller.Item" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 4,
+      "endLine" : 5
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /builder",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#consume(demo.Controller.Item)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ ]
+}

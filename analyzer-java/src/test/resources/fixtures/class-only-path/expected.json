@@ -1,0 +1,116 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /only",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/only",
+    "pathResolved" : true,
+    "declaredPath" : "/only",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }, {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "http:POST /only",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "/only",
+    "pathResolved" : true,
+    "declaredPath" : "/only",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "java:fixture.ClassOnly#composed()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.ClassOnly",
+    "methodName" : "composed",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "id" : "java:fixture.ClassOnly#inherited()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.ClassOnly",
+    "methodName" : "inherited",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /only",
+    "to" : "java:fixture.ClassOnly#composed()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "http:GET /only",
+    "to" : "java:fixture.ClassOnly#inherited()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "http:POST /only",
+    "to" : "java:fixture.ClassOnly#inherited()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "diagnostics" : [ ]
+}

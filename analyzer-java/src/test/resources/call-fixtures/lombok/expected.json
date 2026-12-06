@@ -1,0 +1,110 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /lombok",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/lombok",
+    "pathResolved" : true,
+    "declaredPath" : "/lombok",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:demo.Controller#accessors()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "accessors",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 18
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /lombok",
+    "to" : "java:demo.Controller#accessors()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 13,
+      "endLine" : 13
+    },
+    "expression" : "data.getMissing()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    },
+    "expression" : "data.getName(1)",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 15,
+      "endLine" : 15
+    },
+    "expression" : "data.setName(1)",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 16,
+      "endLine" : 16
+    },
+    "expression" : "data.setName()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 17,
+      "endLine" : 17
+    },
+    "expression" : "data.isMissing()",
+    "reason" : "SYMBOL_UNSOLVED"
+  } ]
+}

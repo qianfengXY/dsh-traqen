@@ -1,0 +1,58 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/",
+    "pathResolved" : true,
+    "declaredPath" : "/",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:fixture.Outer.Inner#root()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Outer.Inner",
+    "methodName" : "root",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /",
+    "to" : "java:fixture.Outer.Inner#root()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ ]
+}

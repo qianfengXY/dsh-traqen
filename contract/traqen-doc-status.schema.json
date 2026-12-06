@@ -1,0 +1,1023 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://traqen.dev/contract/traqen-doc-status.schema.json",
+  "title": "Traqen 文档绑定检查结果 v0.4",
+  "description": "确定性、只读 check 输出；状态汇总、目标/ID 一致性、来源行号范围、排序及指纹总哈希由程序验证。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "source",
+    "algorithm",
+    "sections",
+    "diagnostics",
+    "summary",
+    "undocumentedEntries"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.4"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "algorithm": {
+      "const": "javaparser-3.26.3-no-comments-v1"
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/section"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invalid",
+        "broken",
+        "stale",
+        "unconfirmed",
+        "fresh",
+        "unbound"
+      ],
+      "properties": {
+        "invalid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "broken": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unconfirmed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fresh": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unbound": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "needs_rebaseline": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "历史输出可省略（等价于零）；当前 check 总是输出。"
+        }
+      }
+    },
+    "undocumentedEntries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/httpId"
+      },
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "repositoryPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "仓库根目录下的相对路径，以 / 分隔；禁止绝对路径、Windows 驱动器路径、反斜杠、空路径分量及 .. 分量。",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))(?!.*//)(?!.*[\\r\\n])[^/]+(?:/[^/]+)*$"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "startLine",
+        "endLine"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/repositoryPath"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "httpMethod": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS",
+        "TRACE",
+        "ANY",
+        "UNRESOLVED"
+      ]
+    },
+    "httpId": {
+      "type": "string",
+      "pattern": "^http:(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|ANY|UNRESOLVED) ",
+      "description": "基本前缀检查；完整规则为 http:METHOD /resolved-path 或 http:METHOD ?{未解析 path 原文}。"
+    },
+    "javaId": {
+      "type": "string",
+      "pattern": "^java:[^#\\r\\n]+#[^(),\\s]+\\([^\\r\\n]*\\)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "methodHash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "evidence",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/javaId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "directMethod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "evidence",
+        "operations"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/javaId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "unknown"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      }
+    },
+    "method": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/methodHash"
+        },
+        {
+          "$ref": "#/$defs/directMethod"
+        }
+      ]
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "operations"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^table:.+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "unknown"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "httpMethod",
+        "path",
+        "pathResolved"
+      ],
+      "properties": {
+        "httpMethod": {
+          "$ref": "#/$defs/httpMethod"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pathResolved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "methods",
+        "tables",
+        "entities",
+        "sha256"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "javaparser-3.26.3-no-comments-v1"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/method"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/table"
+          }
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity"
+          }
+        },
+        "entry": {
+          "$ref": "#/$defs/entry"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "by",
+        "fingerprint"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "by": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        },
+        "analyzer": {
+          "$ref": "#/$defs/analyzer"
+        },
+        "schemaVersion": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "确认时索引的 schemaVersion，不是文档锁的版本。"
+        }
+      },
+      "dependentRequired": {
+        "analyzer": [
+          "schemaVersion"
+        ],
+        "schemaVersion": [
+          "analyzer"
+        ]
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "scanRoots"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "scanRoots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repositoryPath"
+          }
+        },
+        "sourceRoots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repositoryPath"
+          }
+        },
+        "lombokConfigs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/$defs/repositoryPath"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "evidence"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "change": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "method_added"
+            },
+            "after": {
+              "$ref": "#/$defs/method"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before"
+          ],
+          "properties": {
+            "kind": {
+              "const": "method_removed"
+            },
+            "before": {
+              "$ref": "#/$defs/method"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "method_changed"
+            },
+            "before": {
+              "$ref": "#/$defs/method"
+            },
+            "after": {
+              "$ref": "#/$defs/method"
+            },
+            "operationsAdded": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "read",
+                  "write",
+                  "unknown"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "operationsRemoved": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "read",
+                  "write",
+                  "unknown"
+                ]
+              },
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "entity_added"
+            },
+            "after": {
+              "$ref": "#/$defs/entity"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before"
+          ],
+          "properties": {
+            "kind": {
+              "const": "entity_removed"
+            },
+            "before": {
+              "$ref": "#/$defs/entity"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "entity_changed"
+            },
+            "before": {
+              "$ref": "#/$defs/entity"
+            },
+            "after": {
+              "$ref": "#/$defs/entity"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "table_added"
+            },
+            "after": {
+              "$ref": "#/$defs/table"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before"
+          ],
+          "properties": {
+            "kind": {
+              "const": "table_removed"
+            },
+            "before": {
+              "$ref": "#/$defs/table"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "table_changed"
+            },
+            "before": {
+              "$ref": "#/$defs/table"
+            },
+            "after": {
+              "$ref": "#/$defs/table"
+            },
+            "operationsAdded": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "read",
+                  "write",
+                  "unknown"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "operationsRemoved": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "read",
+                  "write",
+                  "unknown"
+                ]
+              },
+              "uniqueItems": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "algorithm_changed"
+            },
+            "before": {
+              "type": "string",
+              "minLength": 1
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "before",
+            "after"
+          ],
+          "properties": {
+            "kind": {
+              "const": "entry_changed"
+            },
+            "before": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/entry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "after": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/entry"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target",
+        "status",
+        "current",
+        "changes"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "entry",
+            "table",
+            "method"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "broken",
+            "unconfirmed",
+            "fresh",
+            "stale",
+            "needs_rebaseline"
+          ]
+        },
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        },
+        "confirmed": {
+          "$ref": "#/$defs/confirmation"
+        },
+        "baseline": {
+          "$ref": "#/$defs/baseline"
+        },
+        "analyzerScopeChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/change"
+          }
+        },
+        "requiredBaselineCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "broken"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "current": {
+                "type": "null"
+              },
+              "changes": {
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "current": {
+                "$ref": "#/$defs/fingerprint"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "fresh",
+                  "stale",
+                  "needs_rebaseline"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "confirmed"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "stale"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "changes": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "changes": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "needs_rebaseline"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "requiredBaselineCommit",
+              "message"
+            ],
+            "not": {
+              "required": [
+                "baseline"
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "requiredBaselineCommit"
+                  ]
+                },
+                {
+                  "required": [
+                    "message"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "baseline"
+            ]
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "fresh",
+                  "stale"
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "dependentRequired": {
+        "baseline": [
+          "confirmed",
+          "analyzerScopeChanges"
+        ],
+        "analyzerScopeChanges": [
+          "baseline"
+        ]
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "explicitId",
+        "file",
+        "title",
+        "level",
+        "startLine",
+        "endLine",
+        "bindings",
+        "diagnostics",
+        "body",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "explicitId": {
+          "type": "boolean"
+        },
+        "file": {
+          "$ref": "#/$defs/repositoryPath"
+        },
+        "title": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/binding"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "invalid",
+            "broken",
+            "stale",
+            "unconfirmed",
+            "fresh",
+            "unbound",
+            "needs_rebaseline"
+          ]
+        }
+      }
+    },
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "analyzer",
+        "schemaVersion",
+        "fingerprint"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "analyzer": {
+          "$ref": "#/$defs/analyzer"
+        },
+        "schemaVersion": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fingerprint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

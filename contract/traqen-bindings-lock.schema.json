@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://traqen.dev/contract/traqen-bindings-lock.schema.json",
+  "title": "Traqen 文档绑定确认记录 v0.4",
+  "description": "仅 confirm 写入的确定性人工确认记录；不含运行时间。指纹总哈希、排序、绑定键与目标一致性由程序验证。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sections"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.4"
+    },
+    "sections": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bindings"
+        ],
+        "properties": {
+          "bindings": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(entry|table|method):.+$"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/confirmation"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "repositoryPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "仓库根目录下的相对路径，以 / 分隔；禁止绝对路径、Windows 驱动器路径、反斜杠、空路径分量及 .. 分量。",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))(?!.*//)(?!.*[\\r\\n])[^/]+(?:/[^/]+)*$"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "startLine",
+        "endLine"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/repositoryPath"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "httpMethod": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS",
+        "TRACE",
+        "ANY",
+        "UNRESOLVED"
+      ]
+    },
+    "httpId": {
+      "type": "string",
+      "pattern": "^http:(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|ANY|UNRESOLVED) ",
+      "description": "基本前缀检查；完整规则为 http:METHOD /resolved-path 或 http:METHOD ?{未解析 path 原文}。"
+    },
+    "javaId": {
+      "type": "string",
+      "pattern": "^java:[^#\\r\\n]+#[^(),\\s]+\\([^\\r\\n]*\\)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "methodHash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "evidence",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/javaId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "directMethod": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "evidence",
+        "operations"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/javaId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "unknown"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        }
+      }
+    },
+    "method": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/methodHash"
+        },
+        {
+          "$ref": "#/$defs/directMethod"
+        }
+      ]
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "operations"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^table:.+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "unknown"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "httpMethod",
+        "path",
+        "pathResolved"
+      ],
+      "properties": {
+        "httpMethod": {
+          "$ref": "#/$defs/httpMethod"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pathResolved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "methods",
+        "tables",
+        "entities",
+        "sha256"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "javaparser-3.26.3-no-comments-v1"
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/method"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/table"
+          }
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity"
+          }
+        },
+        "entry": {
+          "$ref": "#/$defs/entry"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "by",
+        "fingerprint"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "by": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/fingerprint"
+        },
+        "analyzer": {
+          "$ref": "#/$defs/analyzer"
+        },
+        "schemaVersion": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "确认时索引的 schemaVersion，不是文档锁的版本。"
+        }
+      },
+      "dependentRequired": {
+        "analyzer": [
+          "schemaVersion"
+        ],
+        "schemaVersion": [
+          "analyzer"
+        ]
+      }
+    },
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ],
+    "lombokConfigs" : [ {
+      "file" : "lombok.config",
+      "sha256" : "28e86d5ae27f204c15953aebd9d6f655056d8a4882e14a9f1e8177a7a5b8a433"
+    }, {
+      "file" : "src/main/java/demo/child/lombok.config",
+      "sha256" : "ad663ec97be7c94ba2796579bbee43028833c6761e69b2be1a2ddfee70354b2b"
+    }, {
+      "file" : "src/main/java/demo/fluent/lombok.config",
+      "sha256" : "4c0702c58c27376c7f4c5a73e4a0d7e6d82c51c6f37daa287c87e6055534bff8"
+    }, {
+      "file" : "src/main/java/demo/prefix/lombok.config",
+      "sha256" : "1e65a004d54067ca4c959055955f56690a9c6086536cf71d3daeed415368bf05"
+    }, {
+      "file" : "src/main/java/demo/stop/lombok.config",
+      "sha256" : "cef77f6e12c36c1efc67602e98e6012c742c9a2ccc552dc0df3334b670a024ef"
+    } ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /lombok-config",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/lombok-config",
+    "pathResolved" : true,
+    "declaredPath" : "/lombok-config",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:demo.Controller#accept(demo.Dto)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "accept",
+    "paramTypes" : [ "demo.Dto" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 24,
+      "endLine" : 24
+    }
+  }, {
+    "id" : "java:demo.Controller#acceptLong(java.lang.Long)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "acceptLong",
+    "paramTypes" : [ "java.lang.Long" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 25,
+      "endLine" : 25
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 23
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /lombok-config",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#accept(demo.Dto)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#acceptLong(java.lang.Long)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 11,
+      "endLine" : 11
+    },
+    "expression" : "accept(child.setId(2L))",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    },
+    "expression" : "accept(stop.setId(2L))",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 17,
+      "endLine" : 17
+    },
+    "expression" : "accept(explicit.setId(2L))",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 19,
+      "endLine" : 19
+    },
+    "expression" : "fluent.getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 21,
+      "endLine" : 21
+    },
+    "expression" : "prefixed.getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 22,
+      "endLine" : 22
+    },
+    "expression" : "new demo.fluent.Plain().getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/fluent/Dto.java",
+      "startLine" : 3,
+      "endLine" : 4
+    }
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/prefix/Dto.java",
+      "startLine" : 3,
+      "endLine" : 4
+    }
+  } ]
+}

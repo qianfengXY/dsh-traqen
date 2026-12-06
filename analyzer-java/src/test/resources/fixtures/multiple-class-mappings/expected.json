@@ -1,0 +1,97 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /one/child",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/one/child",
+    "pathResolved" : true,
+    "declaredPath" : "/one/child",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "http:GET /two/child",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/two/child",
+    "pathResolved" : true,
+    "declaredPath" : "/two/child",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "java:fixture.ClassMultiple#method()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.ClassMultiple",
+    "methodName" : "method",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /one/child",
+    "to" : "java:fixture.ClassMultiple#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "http:GET /two/child",
+    "to" : "java:fixture.ClassMultiple#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "MULTIPLE_CLASS_MAPPINGS",
+    "message" : "同一类存在多个映射注解，保留全部候选但不判定运行时选择。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 3,
+      "endLine" : 8
+    }
+  } ]
+}

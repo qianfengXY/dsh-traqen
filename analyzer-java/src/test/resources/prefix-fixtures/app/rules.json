@@ -1,0 +1,46 @@
+{
+  "rules": [
+    {
+      "id": "test-admin",
+      "description": "admin test rule",
+      "prefix": "/admin-api",
+      "annotation": "org.springframework.web.bind.annotation.RestController",
+      "packagePattern": "**.controller.admin.**",
+      "basis": [
+        {
+          "file": "src/main/java/Basis.java",
+          "startLine": 1,
+          "endLine": 1,
+          "snippet": "prefix mechanics"
+        }
+      ],
+      "overrideKeys": [
+        "yudao.web.admin-api.prefix"
+      ],
+      "configFiles": [
+        "src/main/resources/application.yaml"
+      ]
+    },
+    {
+      "id": "test-app",
+      "description": "app test rule",
+      "prefix": "/app-api",
+      "annotation": "org.springframework.web.bind.annotation.RestController",
+      "packagePattern": "**.controller.app.**",
+      "basis": [
+        {
+          "file": "src/main/java/Basis.java",
+          "startLine": 1,
+          "endLine": 1,
+          "snippet": "prefix mechanics"
+        }
+      ],
+      "overrideKeys": [
+        "yudao.web.app-api.prefix"
+      ],
+      "configFiles": [
+        "src/main/resources/application.yaml"
+      ]
+    }
+  ]
+}

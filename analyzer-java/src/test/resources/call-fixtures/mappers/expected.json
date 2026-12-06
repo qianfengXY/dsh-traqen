@@ -1,0 +1,522 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /mappers",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/mappers",
+    "pathResolved" : true,
+    "declaredPath" : "/mappers",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "id" : "java:demo.Controller#defaultCall()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "defaultCall",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 33,
+      "endLine" : 33
+    }
+  }, {
+    "id" : "java:demo.Controller#delete()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "delete",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 31,
+      "endLine" : 31
+    }
+  }, {
+    "id" : "java:demo.Controller#expression()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "expression",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 38,
+      "endLine" : 38
+    }
+  }, {
+    "id" : "java:demo.Controller#insert()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "insert",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 29,
+      "endLine" : 29
+    }
+  }, {
+    "id" : "java:demo.Controller#noTable()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "noTable",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 37,
+      "endLine" : 37
+    }
+  }, {
+    "id" : "java:demo.Controller#raw()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "raw",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 36,
+      "endLine" : 36
+    }
+  }, {
+    "id" : "java:demo.Controller#read()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "read",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 24,
+      "endLine" : 28
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 23
+    }
+  }, {
+    "id" : "java:demo.Controller#sql()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "sql",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 34,
+      "endLine" : 34
+    }
+  }, {
+    "id" : "java:demo.Controller#supergeneric()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "supergeneric",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 35,
+      "endLine" : 35
+    }
+  }, {
+    "id" : "java:demo.Controller#unknown()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "unknown",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 32,
+      "endLine" : 32
+    }
+  }, {
+    "id" : "java:demo.Controller#update()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "update",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 30,
+      "endLine" : 30
+    }
+  }, {
+    "id" : "java:demo.GoodMapper#custom()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.GoodMapper",
+    "methodName" : "custom",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/GoodMapper.java",
+      "startLine" : 6,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:demo.GoodMapper#defaultRead()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.GoodMapper",
+    "methodName" : "defaultRead",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/GoodMapper.java",
+      "startLine" : 3,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "table:good_table",
+    "kind" : "table",
+    "name" : "good_table",
+    "evidence" : {
+      "file" : "src/main/java/demo/Entity.java",
+      "startLine" : 2,
+      "endLine" : 2
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /mappers",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "from" : "java:demo.Controller#defaultCall()",
+    "to" : "java:demo.GoodMapper#defaultRead()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 33,
+      "endLine" : 33
+    }
+  }, {
+    "from" : "java:demo.Controller#delete()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 31,
+      "endLine" : 31
+    },
+    "operation" : "write"
+  }, {
+    "from" : "java:demo.Controller#insert()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 29,
+      "endLine" : 29
+    },
+    "operation" : "write"
+  }, {
+    "from" : "java:demo.Controller#read()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 25,
+      "endLine" : 25
+    },
+    "operation" : "read",
+    "evidences" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 25,
+      "endLine" : 25
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 26,
+      "endLine" : 26
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 27,
+      "endLine" : 27
+    } ]
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#defaultCall()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 17,
+      "endLine" : 17
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#delete()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 15,
+      "endLine" : 15
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#expression()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 22,
+      "endLine" : 22
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#insert()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 13,
+      "endLine" : 13
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#noTable()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 21,
+      "endLine" : 21
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#raw()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 20,
+      "endLine" : 20
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#read()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#sql()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 18,
+      "endLine" : 18
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#supergeneric()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 19,
+      "endLine" : 19
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#unknown()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 16,
+      "endLine" : 16
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#update()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    }
+  }, {
+    "from" : "java:demo.Controller#sql()",
+    "to" : "java:demo.GoodMapper#custom()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 34,
+      "endLine" : 34
+    }
+  }, {
+    "from" : "java:demo.Controller#supergeneric()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 35,
+      "endLine" : 35
+    },
+    "operation" : "read"
+  }, {
+    "from" : "java:demo.Controller#unknown()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 32,
+      "endLine" : 32
+    },
+    "operation" : "unknown"
+  }, {
+    "from" : "java:demo.Controller#update()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 30,
+      "endLine" : 30
+    },
+    "operation" : "write"
+  }, {
+    "from" : "java:demo.GoodMapper#custom()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/demo/GoodMapper.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "operation" : "unknown"
+  }, {
+    "from" : "java:demo.GoodMapper#defaultRead()",
+    "to" : "table:good_table",
+    "kind" : "accesses",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/GoodMapper.java",
+      "startLine" : 4,
+      "endLine" : 4
+    },
+    "operation" : "read"
+  } ],
+  "diagnostics" : [ {
+    "code" : "TABLE_NAME_UNRESOLVED",
+    "message" : "Entity table name is not a string literal.",
+    "evidence" : {
+      "file" : "src/main/java/demo/ExpressionEntity.java",
+      "startLine" : 2,
+      "endLine" : 3
+    }
+  }, {
+    "code" : "SQL_NOT_ANALYZED",
+    "message" : "Mapper SQL annotation was not analyzed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/GoodMapper.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "code" : "TABLE_NAME_UNRESOLVED",
+    "message" : "Entity table name is not a string literal.",
+    "evidence" : {
+      "file" : "src/main/java/demo/NoTableEntity.java",
+      "startLine" : 2,
+      "endLine" : 2
+    }
+  }, {
+    "code" : "MAPPER_ENTITY_UNRESOLVED",
+    "message" : "Mapper entity type could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/RawMapper.java",
+      "startLine" : 2,
+      "endLine" : 2
+    }
+  } ]
+}

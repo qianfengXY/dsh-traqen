@@ -1,0 +1,143 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /collision/fqn",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/collision/fqn",
+    "pathResolved" : true,
+    "declaredPath" : "/collision/fqn",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "http:GET /collision/jdk",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/collision/jdk",
+    "pathResolved" : true,
+    "declaredPath" : "/collision/jdk",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    } ]
+  }, {
+    "id" : "http:GET /collision/short",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/collision/short",
+    "pathResolved" : true,
+    "declaredPath" : "/collision/short",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:demo.Controller#same(aliases.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "same",
+    "paramTypes" : [ "aliases.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 6
+    }
+  }, {
+    "id" : "java:demo.Controller#same(java.lang.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "same",
+    "paramTypes" : [ "java.lang.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 10
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /collision/fqn",
+    "to" : "java:demo.Controller#same(aliases.String)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "http:GET /collision/jdk",
+    "to" : "java:demo.Controller#same(java.lang.String)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  }, {
+    "from" : "http:GET /collision/short",
+    "to" : "java:demo.Controller#same(aliases.String)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "SYMBOL_ID_COLLISION",
+    "message" : "Erased source method identity is not unique.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 8
+    }
+  } ]
+}

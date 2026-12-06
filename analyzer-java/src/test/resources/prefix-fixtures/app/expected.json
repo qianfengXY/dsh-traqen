@@ -1,0 +1,101 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /app-api/pay/get",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/app-api/pay/get",
+    "pathResolved" : true,
+    "declaredPath" : "/pay/get",
+    "pathOrigin" : "framework_rule",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:demo.controller.app.Demo#get()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.controller.app.Demo",
+    "methodName" : "get",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "rule:test-admin",
+    "kind" : "rule",
+    "description" : "admin test rule",
+    "evidence" : {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1
+    },
+    "basis" : [ {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1,
+      "snippet" : "prefix mechanics"
+    } ],
+    "valid" : true
+  }, {
+    "id" : "rule:test-app",
+    "kind" : "rule",
+    "description" : "app test rule",
+    "evidence" : {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1
+    },
+    "basis" : [ {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1,
+      "snippet" : "prefix mechanics"
+    } ],
+    "valid" : true
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /app-api/pay/get",
+    "to" : "java:demo.controller.app.Demo#get()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:GET /app-api/pay/get",
+    "to" : "rule:test-app",
+    "kind" : "path_rule",
+    "origin" : "declared_rule",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ ]
+}

@@ -1,0 +1,242 @@
+package io.traqen.javaindex;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+public final class Main {
+    private Main() { }
+    public static void main(String[] args) {
+        try { run(args); }
+        catch (IOException | IllegalArgumentException e) {
+            System.err.println("traqen-java: " + e.getMessage());
+            System.exit(2);
+        }
+    }
+
+    static void run(String[] args) throws IOException {
+        ProgressEvents.reset();
+        try { runInternal(args); } finally { ProgressEvents.reset(); }
+    }
+
+    private static void runInternal(String[] args) throws IOException {
+        if (args.length > 0 && args[0].equals("file-facts")) {
+            FileFacts.run(args);
+            return;
+        }
+        if (args.length > 0 && args[0].equals("fingerprints")) {
+            SourceFingerprints.run(args);
+            return;
+        }
+        if (args.length == 0 || !args[0].equals("index")) throw new IllegalArgumentException(usage() + "\n" + SourceFingerprints.usage());
+        ProgressEvents.reset();
+        try {
+        Path repo = null, output = null, ruleFile = null, classpathFile = null, metricsFile = null, proofFile = null, timingFile = null;
+        String archiveCommit = null, archiveOrigin = null;
+        Path checkpointOut = null, reuseInput = null, reuseFiles = null, progressFile = null;
+        boolean allMethods = false, discoverRoots = false, noConfigValues = false, frameworkInference = false;
+        List<String> roots = new ArrayList<>(), sources = new ArrayList<>(), tests = new ArrayList<>(), configs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 1; i < args.length; i++) {
+            String option = args[i];
+            if (Set.of("--all-methods", "--discover-roots", "--no-config-values", "--framework-inference").contains(option)) {
+                if (!seen.add(option)) throw new IllegalArgumentException("Duplicate option: " + option);
+                switch (option) {
+                    case "--all-methods" -> allMethods = true;
+                    case "--discover-roots" -> discoverRoots = true;
+                    case "--no-config-values" -> noConfigValues = true;
+                    case "--framework-inference" -> frameworkInference = true;
+                    default -> throw new IllegalArgumentException(usage());
+                }
+                continue;
+            }
+            if (!Set.of("--repo-root", "--scan-root", "--rules", "--out", "--source-root", "--test-root", "--config-file", "--classpath-file", "--metrics-out", "--classification-proof-out", "--timing-out", "--progress-out", "--checkpoint-out", "--reuse-checkpoint", "--reuse-files", "--archive-commit", "--archive-origin").contains(option) || i + 1 == args.length)
+                throw new IllegalArgumentException(usage());
+            String value = args[++i];
+            if (!Set.of("--scan-root", "--source-root", "--test-root", "--config-file").contains(option) && !seen.add(option)) throw new IllegalArgumentException("Duplicate option: " + option);
+            switch (option) {
+                case "--repo-root" -> repo = Path.of(value);
+                case "--scan-root" -> roots.add(value);
+                case "--out" -> output = Path.of(value);
+                case "--rules" -> ruleFile = Path.of(value);
+                case "--source-root" -> sources.add(value);
+                case "--test-root" -> tests.add(value);
+                case "--config-file" -> configs.add(value);
+                case "--classpath-file" -> classpathFile = Path.of(value);
+                case "--metrics-out" -> metricsFile = Path.of(value);
+                case "--classification-proof-out" -> proofFile = Path.of(value);
+                case "--timing-out" -> timingFile = Path.of(value);
+                case "--progress-out" -> progressFile = Path.of(value);
+                case "--checkpoint-out" -> checkpointOut = Path.of(value);
+                case "--reuse-checkpoint" -> reuseInput = Path.of(value);
+                case "--reuse-files" -> reuseFiles = Path.of(value);
+                case "--archive-commit" -> archiveCommit = value;
+                case "--archive-origin" -> archiveOrigin = value;
+                default -> throw new IllegalArgumentException(usage());
+            }
+        }
+        if (repo == null || output == null) throw new IllegalArgumentException(usage());
+        if (noConfigValues && !configs.isEmpty())
+            throw new IllegalArgumentException("--no-config-values forbids --config-file; resource configuration contents will not be read");
+        repo = repo.toRealPath();
+        Path workspace = Path.of(System.getProperty("traqen.workspace", System.getProperty("user.dir"))).toRealPath();
+        if (discoverRoots) {
+            ProjectRoots.Inputs discovered = ProjectRoots.discover(repo);
+            roots.addAll(discovered.mainRoots());
+            sources.addAll(discovered.mainRoots());
+            tests.addAll(discovered.testRoots());
+        }
+        if (roots.isEmpty()) throw new IllegalArgumentException("At least one --scan-root or --discover-roots main Java root is required");
+        if (allMethods && sources.isEmpty()) sources.addAll(roots);
+        if (sources.isEmpty() && !configs.isEmpty())
+            throw new IllegalArgumentException("--config-file requires --source-root");
+        if (sources.isEmpty() && !tests.isEmpty())
+            throw new IllegalArgumentException("--test-root requires --source-root");
+        if (sources.isEmpty() && (classpathFile != null || metricsFile != null))
+            throw new IllegalArgumentException("--classpath-file and --metrics-out require --source-root");
+        List<Path> inputs = new ArrayList<>();
+        if (ruleFile != null) inputs.add(ruleFile);
+        if (classpathFile != null) inputs.add(classpathFile);
+        output = validateOutput(repo, workspace, output, inputs, ruleFile);
+        if (metricsFile != null) {
+            metricsFile = validateOutput(repo, workspace, metricsFile, inputs, ruleFile);
+            if (metricsFile.equals(output) || (Files.exists(output) && Files.exists(metricsFile) && Files.isSameFile(output, metricsFile)))
+                throw new IOException("Metrics output must differ from index output");
+        }
+        if (proofFile != null) {
+            if (sources.isEmpty()) throw new IllegalArgumentException("--classification-proof-out requires --source-root");
+            proofFile = validateOutput(repo, workspace, proofFile, inputs, ruleFile);
+            for (Path other : new Path[]{output, metricsFile}) if (other != null && (proofFile.equals(other)
+                    || Files.exists(proofFile) && Files.exists(other) && Files.isSameFile(proofFile, other)))
+                throw new IOException("Classification proof output must differ from other outputs");
+        }
+        if (timingFile != null) {
+            timingFile = validateOutput(repo, workspace, timingFile, inputs, ruleFile);
+            for (Path other : new Path[]{output, metricsFile, proofFile}) if (other != null && (timingFile.equals(other)
+                    || Files.exists(timingFile) && Files.exists(other) && Files.isSameFile(timingFile, other)))
+                throw new IOException("Timing output must differ from other outputs");
+            PhaseTimings.begin();
+        }
+        if ((reuseInput == null) != (reuseFiles == null)) throw new IOException("Reuse requires checkpoint and file list");
+        if (checkpointOut != null || reuseInput != null) {
+            if (!allMethods || sources.isEmpty()) throw new IOException("Checkpoint reuse requires all-methods source analysis");
+            for (Path input : new Path[]{reuseInput,reuseFiles}) if(input!=null) {
+                Path checked=input.toAbsolutePath().normalize();
+                if(!checked.startsWith(workspace)||!Files.isRegularFile(checked)||Files.size(checked)>128L*1024*1024)
+                    throw new IOException("Invalid analysis checkpoint input");
+                Path current=workspace;
+                for(Path part:workspace.relativize(checked)){current=current.resolve(part);if(Files.isSymbolicLink(current))throw new IOException("Checkpoint links forbidden");}
+                inputs.add(checked);
+            }
+            if(checkpointOut!=null) {
+                checkpointOut=validateOutput(repo,workspace,checkpointOut,inputs,ruleFile);
+                for(Path other:new Path[]{output,metricsFile,proofFile,timingFile})if(other!=null&&other.equals(checkpointOut))throw new IOException("Checkpoint output must differ");
+            }
+            AnalysisReuse.begin(reuseInput,reuseFiles,checkpointOut);
+        }
+        if(progressFile!=null){progressFile=validateOutput(repo,workspace,progressFile,inputs,ruleFile);for(Path other:new Path[]{output,metricsFile,proofFile,timingFile,checkpointOut})if(other!=null&&(progressFile.equals(other)||Files.exists(progressFile)&&Files.exists(other)&&Files.isSameFile(progressFile,other)))throw new IOException("Progress output must differ from other outputs");ProgressEvents.begin(progressFile,repo,sources.isEmpty()?roots:sources,tests);}
+        long totalStart = PhaseTimings.now();
+        List<Path> jars = classpathFile == null ? List.of() : ClasspathInput.read(classpathFile, workspace);
+        String commit, remote;
+        if (archiveCommit != null || archiveOrigin != null) {
+            // A git archive has no .git metadata. Provenance is explicit, never borrowed
+            // from its enclosing workspace repository or invented via git init.
+            if (archiveCommit == null || !archiveCommit.matches("[0-9a-f]{40}") || archiveOrigin != null && archiveOrigin.isBlank())
+                throw new IllegalArgumentException("Archive mode requires --archive-commit <complete SHA-1>; --archive-origin is optional but must be nonblank when supplied");
+            if (!repo.startsWith(workspace) || Files.exists(repo.resolve(".git"), LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Archive mode requires a workspace directory without its own .git");
+            commit = archiveCommit;
+            remote = archiveOrigin == null ? "本地仓库" : archiveOrigin;
+        } else {
+            String actualRoot = git(repo, "rev-parse", "--show-toplevel");
+            if (!Path.of(actualRoot).toRealPath().equals(repo)) throw new IOException("repo-root must be the Git repository root");
+            commit = git(repo, "rev-parse", "HEAD");
+            if (!commit.matches("[0-9a-f]{40}")) throw new IOException("Expected a complete Git SHA-1 commit");
+            boolean hasOrigin = git(repo, "remote").lines().anyMatch("origin"::equals);
+            remote = hasOrigin ? git(repo, "remote", "get-url", "origin") : "本地仓库";
+            if (remote.isBlank()) remote = "本地仓库";
+        }
+        FrameworkRules rules = ruleFile == null ? FrameworkRules.none() : FrameworkRules.load(repo, ruleFile);
+        if (sources.isEmpty() && !rules.jobRules().isEmpty())
+            throw new IllegalArgumentException("Job entrypoint rules require --source-root for interface and method proof");
+        long httpStart = PhaseTimings.now();
+        Map<String,Object> document = JavaHttpAnalyzer.analyze(repo, roots, remote, commit, rules);
+        PhaseTimings.add("http_scan_parse_routes_ms", httpStart);
+        byte[] metrics = null, proofs = null;
+        if (!sources.isEmpty()) {
+            CallChainAnalyzer.AnalysisResult result = CallChainAnalyzer.analyze(repo, sources, jars, document, rules, tests, configs,
+                    allMethods, noConfigValues, frameworkInference);
+            document = result.document();
+            proofs = IndexDocument.bytes(IndexDocument.object("proofs", result.classificationProofs()));
+            var m = result.metrics();
+            metrics = IndexDocument.bytes(IndexDocument.object("totalCalls", m.totalCalls(), "resolvedCalls", m.resolvedCalls(),
+                    "lombokAccessorCalls", m.lombokAccessorCalls(), "unresolvedCalls", m.unresolvedCalls()));
+        }
+        long serializationStart = PhaseTimings.now();
+        byte[] bytes = IndexDocument.bytes(document);
+        writeAtomically(output, bytes);
+        if (metricsFile != null) writeAtomically(metricsFile, metrics);
+        if (proofFile != null) writeAtomically(proofFile, proofs);
+        PhaseTimings.add("serialization_ms", serializationStart);
+        PhaseTimings.add("analyzer_total_ms", totalStart);
+        if (timingFile != null) writeAtomically(timingFile, IndexDocument.bytes(PhaseTimings.finish()));
+        AnalysisReuse.finish();
+        ProgressEvents.finish(document);
+        } finally { ProgressEvents.reset(); }
+    }
+
+    private static Path validateOutput(Path repo, Path workspace, Path output, List<Path> inputs, Path ruleFile) throws IOException {
+        output = output.toAbsolutePath().normalize();
+        // Resolve existing parents before creating anything: symlinks must not turn a workspace path into an outside write.
+        Path existing = output;
+        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+        if (!output.startsWith(workspace) || existing == null || !existing.toRealPath().startsWith(workspace))
+            throw new IOException("Output must remain inside the workspace");
+        Path checked = workspace;
+        for (Path segment : workspace.relativize(output)) {
+            checked = checked.resolve(segment);
+            if (Files.isSymbolicLink(checked)) throw new IOException("Output path must not contain symbolic links");
+        }
+        // Never overwrite source or any file in the verification repository, including .git.
+        if (output.startsWith(workspace.resolve("corpus"))) throw new IOException("Output must not write into the read-only corpus");
+        if (output.startsWith(repo) || output.getFileName().toString().endsWith(".java"))
+            throw new IOException("Output must not overwrite source or repository files");
+        for (Path input : inputs) if (output.equals(input.toAbsolutePath().normalize())
+                || (Files.exists(output) && Files.isSameFile(output, input)))
+            throw new IOException("Output must not overwrite the " + (input.equals(ruleFile) ? "rules input" : "classpath input"));
+        return output;
+    }
+
+    static void writeAtomically(Path output, byte[] bytes) throws IOException {
+        Files.createDirectories(output.getParent());
+        // Replace the directory entry, not the existing inode (which could be a hard link to source).
+        Path temporary = Files.createTempFile(output.getParent(), ".traqen-", ".json");
+        try {
+            Files.write(temporary, bytes);
+            try { Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException e) { Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING); }
+        } finally { Files.deleteIfExists(temporary); }
+    }
+
+    private static String git(Path repo, String... command) throws IOException {
+        List<String> args = new ArrayList<>(List.of("git", "-C", repo.toString(), "-c", "core.fsmonitor=false"));
+        args.addAll(List.of(command));
+        ProcessBuilder builder = new ProcessBuilder(args).redirectErrorStream(true);
+        Map<String, String> env = builder.environment();
+        env.keySet().removeIf(k -> k.startsWith("GIT_"));
+        env.put("GIT_CONFIG_GLOBAL", "/dev/null"); env.put("GIT_CONFIG_SYSTEM", "/dev/null");
+        env.put("GIT_OPTIONAL_LOCKS", "0"); env.put("GIT_TERMINAL_PROMPT", "0");
+        Process process = builder.start();
+        String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+        try {
+            if (process.waitFor() != 0) throw new IOException("Cannot read required repository Git metadata: " + String.join(" ", command));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); throw new IOException("Interrupted while reading Git metadata", e);
+        }
+        return result;
+    }
+    private static String usage() {
+        return "index --repo-root <dir> --scan-root <relative src/main/java directory> [--scan-root ...] [--rules <json>] [--source-root <relative src/main/java directory> ...] [--test-root <relative src/test/java directory> ...] [--config-file <relative YAML/properties file> ...] [--classpath-file <file>] [--metrics-out <file>] [--classification-proof-out <file>] [--all-methods] [--discover-roots] [--no-config-values] [--framework-inference] [--archive-commit <SHA-1> [--archive-origin <url>]] --out <file>";
+    }
+}

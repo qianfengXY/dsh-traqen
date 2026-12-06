@@ -1,0 +1,300 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /default-dispatch",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/default-dispatch",
+    "pathResolved" : true,
+    "declaredPath" : "/default-dispatch",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "java:demo.Body#fromDefaultF()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Body",
+    "methodName" : "fromDefaultF",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Body.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Body#fromDefaultG()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Body",
+    "methodName" : "fromDefaultG",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Body.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  }, {
+    "id" : "java:demo.Body#fromImplF()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Body",
+    "methodName" : "fromImplF",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Body.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "java:demo.Body#fromImplG()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Body",
+    "methodName" : "fromImplG",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Body.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "id" : "java:demo.Body#fromOrphanH()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Body",
+    "methodName" : "fromOrphanH",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Body.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 12
+    }
+  }, {
+    "id" : "java:demo.FImpl#f()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.FImpl",
+    "methodName" : "f",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/FImpl.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.GOverride#g()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.GOverride",
+    "methodName" : "g",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/GOverride.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Mixed#g()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Mixed",
+    "methodName" : "g",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Mixed.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.OnlyOverride#f()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.OnlyOverride",
+    "methodName" : "f",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/OnlyOverride.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Orphan#h()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Orphan",
+    "methodName" : "h",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Orphan.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /default-dispatch",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Mixed#g()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.OnlyOverride#f()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Orphan#h()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 11,
+      "endLine" : 11
+    }
+  }, {
+    "from" : "java:demo.FImpl#f()",
+    "to" : "java:demo.Body#fromImplF()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/FImpl.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.GOverride#g()",
+    "to" : "java:demo.Body#fromImplG()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/GOverride.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Mixed#g()",
+    "to" : "java:demo.Body#fromDefaultG()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Mixed.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Mixed#g()",
+    "to" : "java:demo.GOverride#g()",
+    "kind" : "implemented_by",
+    "origin" : "derived",
+    "certainty" : "ambiguous",
+    "evidence" : {
+      "file" : "src/main/java/demo/GOverride.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.OnlyOverride#f()",
+    "to" : "java:demo.Body#fromDefaultF()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/OnlyOverride.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.OnlyOverride#f()",
+    "to" : "java:demo.FImpl#f()",
+    "kind" : "implemented_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/FImpl.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "from" : "java:demo.Orphan#h()",
+    "to" : "java:demo.Body#fromOrphanH()",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Orphan.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  } ],
+  "diagnostics" : [ ]
+}

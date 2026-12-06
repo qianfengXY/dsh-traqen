@@ -1,0 +1,1249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://traqen.dev/contract/traqen-index.schema.json",
+  "title": "Traqen 索引契约 v0.9",
+  "description": "仅描述结构约束；跨字段 ID 一致性、边引用完整性与证据行号范围顺序由程序测试验证。JSON 对象键顺序由输出器遵守，Schema 不验证键顺序。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "source",
+    "analyzer",
+    "nodes",
+    "edges",
+    "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.9"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "scanRoots"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "scanRoots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repositoryPath"
+          }
+        },
+        "sourceRoots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repositoryPath"
+          }
+        },
+        "testRoots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/repositoryPath" }
+        },
+        "lombokConfigs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "sha256"],
+            "properties": {
+              "file": { "$ref": "#/$defs/repositoryPath" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "configFiles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/repositoryPath",
+            "pattern": "\\.(?:yaml|yml|properties)$",
+            "not": { "pattern": "(?:^|/)\\.(?:/|$)" }
+          },
+          "description": "显式授权的配置文件白名单，仓库相对路径，去重并按字符串排序；无授权文件时省略，不含值或内容散列。"
+        }
+      }
+    },
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "traqen-analyzer-java"
+        },
+        "version": {
+          "const": "0.9.0"
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/entrypoint"
+          },
+          {
+            "$ref": "#/$defs/jobEntrypoint"
+          },
+          {
+            "$ref": "#/$defs/symbol"
+          },
+          {
+            "$ref": "#/$defs/rule"
+          },
+          {
+            "$ref": "#/$defs/table"
+          },
+          { "$ref": "#/$defs/test" },
+          { "$ref": "#/$defs/config" }
+        ]
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/handledBy"
+          },
+          {
+            "$ref": "#/$defs/pathRule"
+          },
+          {
+            "$ref": "#/$defs/jobRule"
+          },
+          {
+            "$ref": "#/$defs/calls"
+          },
+          {
+            "$ref": "#/$defs/registers"
+          },
+          {
+            "$ref": "#/$defs/implementedBy"
+          },
+          {
+            "$ref": "#/$defs/accesses"
+          },
+          { "$ref": "#/$defs/exercises" },
+          { "$ref": "#/$defs/readsConfig" }
+        ]
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    }
+  },
+  "$defs": {
+    "repositoryPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "仓库根目录下的相对路径，以 / 分隔；禁止绝对路径、Windows 驱动器路径、反斜杠、空路径分量及 .. 分量。",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!\\.\\.(?:/|$))(?!.*?/\\.\\.(?:/|$))(?!.*//)(?!.*[\\r\\n])[^/]+(?:/[^/]+)*$"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "startLine",
+        "endLine"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/repositoryPath"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "httpMethod": {
+      "type": "string",
+      "enum": [
+        "GET",
+        "HEAD",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS",
+        "TRACE",
+        "ANY",
+        "UNRESOLVED"
+      ]
+    },
+    "httpId": {
+      "type": "string",
+      "pattern": "^http:(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|ANY|UNRESOLVED) ",
+      "description": "基本前缀检查；完整规则为 http:METHOD /resolved-path 或 http:METHOD ?{未解析 path 原文}。"
+    },
+    "jobId": { "type": "string", "pattern": "^job:[^\\r\\n]+$" },
+    "entryId": { "oneOf": [{ "$ref": "#/$defs/httpId" }, { "$ref": "#/$defs/jobId" }] },
+    "jobEntrypoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "protocol", "className", "beanName", "schedule", "scheduleExplanation", "certainty", "declaredIn", "declarations"],
+      "properties": {
+        "id": { "$ref": "#/$defs/jobId" },
+        "kind": { "const": "entrypoint" },
+        "protocol": { "const": "job" },
+        "className": { "type": "string", "minLength": 1 },
+        "beanName": { "type": "string", "minLength": 1 },
+        "schedule": { "type": "null" },
+        "scheduleExplanation": { "const": "执行计划存放在数据库中，静态分析不可得" },
+        "certainty": { "enum": ["certain", "unresolved"] },
+        "declaredIn": { "$ref": "#/$defs/evidence" },
+        "declarations": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/evidence" } }
+      }
+    },
+    "javaId": {
+      "type": "string",
+      "pattern": "^java:[^#\\r\\n]+#[^(),\\s]+\\([^\\r\\n]*\\)$"
+    },
+    "entrypoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "protocol",
+        "httpMethod",
+        "path",
+        "pathResolved",
+        "declaredIn",
+        "declarations",
+        "declaredPath",
+        "pathOrigin",
+        "certainty"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/httpId"
+        },
+        "kind": {
+          "const": "entrypoint"
+        },
+        "protocol": {
+          "const": "http"
+        },
+        "httpMethod": {
+          "$ref": "#/$defs/httpMethod"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pathResolved": {
+          "type": "boolean"
+        },
+        "declaredIn": {
+          "$ref": "#/$defs/evidence"
+        },
+        "declarations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "description": "同一入口所有方法映射注解的证据，不因入口去重而丢弃。"
+        },
+        "pathInputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "classExpression",
+              "methodExpression",
+              "evidence"
+            ],
+            "properties": {
+              "classExpression": {
+                "type": "string"
+              },
+              "methodExpression": {
+                "type": "string"
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
+        "apiDoc": { "$ref": "#/$defs/apiDoc" },
+        "pathCandidates": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "description": "仅在有效入口合并了不同声明路径或来源时出现；按 declaredPath、pathOrigin、evidence 排序，保留全部候选。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "declaredPath",
+              "pathOrigin",
+              "evidence"
+            ],
+            "properties": {
+              "declaredPath": {
+                "type": "string"
+              },
+              "pathOrigin": {
+                "enum": [
+                  "declared",
+                  "framework_rule"
+                ]
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
+        "declaredPath": {
+          "type": "string"
+        },
+        "pathOrigin": {
+          "enum": [
+            "declared",
+            "framework_rule"
+          ]
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "unresolved"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "pathResolved": {
+                "const": true
+              }
+            },
+            "required": [
+              "pathResolved"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "pathInputs"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "pathCandidates"
+            ]
+          },
+          "then": {
+            "properties": {
+              "certainty": {
+                "const": "unresolved"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "symbolKind",
+        "className",
+        "methodName",
+        "paramTypes",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/javaId"
+        },
+        "kind": {
+          "const": "symbol"
+        },
+        "symbolKind": {
+          "const": "method"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1
+        },
+        "methodName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "paramTypes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "paramTypesResolved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "handledBy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/entryId"
+        },
+        "to": {
+          "$ref": "#/$defs/javaId"
+        },
+        "kind": {
+          "const": "handled_by"
+        },
+        "origin": {
+          "const": "derived"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "evidence"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "expression": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "const": "CALL_UNRESOLVED"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "expression",
+              "reason"
+            ]
+          }
+        }
+      ]
+    },
+    "basis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "startLine",
+        "endLine",
+        "snippet"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/repositoryPath"
+        },
+        "startLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snippet": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "description",
+        "evidence",
+        "basis",
+        "valid"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^rule:.+"
+        },
+        "kind": {
+          "const": "rule"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "basis": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/basis"
+          }
+        },
+        "valid": {
+          "type": "boolean"
+        }
+      }
+    },
+    "pathRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/httpId"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^rule:.+"
+        },
+        "kind": {
+          "const": "path_rule"
+        },
+        "origin": {
+          "const": "declared_rule"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "jobRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/jobId"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^rule:.+"
+        },
+        "kind": {
+          "const": "job_rule"
+        },
+        "origin": {
+          "const": "declared_rule"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^table:.+"
+        },
+        "kind": {
+          "const": "table"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "calls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence"
+      ],
+      "properties": {
+        "async": { "const": true },
+        "from": {
+          "$ref": "#/$defs/javaId"
+        },
+        "to": {
+          "$ref": "#/$defs/javaId"
+        },
+        "kind": {
+          "const": "calls"
+        },
+        "origin": {
+          "const": "derived"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "ambiguous",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "registers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "kind", "origin", "certainty", "evidence"],
+      "properties": {
+        "from": { "$ref": "#/$defs/javaId" },
+        "to": { "$ref": "#/$defs/javaId" },
+        "kind": { "const": "registers" },
+        "origin": { "const": "derived" },
+        "certainty": { "const": "certain" },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/evidence" }
+        },
+        "trigger": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "not": { "pattern": "[\\r\\n]" }
+        },
+        "rule": {
+          "type": "string",
+          "pattern": "^rule:[^\\s]+$",
+          "not": { "pattern": "[\\r\\n]" }
+        }
+      },
+      "dependentRequired": {
+        "trigger": ["rule"],
+        "rule": ["trigger"]
+      },
+      "description": "源码方法向回调方法的确定注册关系，不代表立即调用或运行时执行。trigger/rule 必须成对；rule 引用现有且 valid=true 的 rule 节点由程序验证。"
+    },
+    "implementedBy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/javaId"
+        },
+        "to": {
+          "$ref": "#/$defs/javaId"
+        },
+        "kind": {
+          "const": "implemented_by"
+        },
+        "origin": {
+          "const": "derived"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "ambiguous",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "accesses": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence",
+        "operation"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/javaId"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^table:.+"
+        },
+        "kind": {
+          "const": "accesses"
+        },
+        "origin": {
+          "const": "derived"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "ambiguous",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "operation": {
+          "enum": [
+            "read",
+            "write",
+            "unknown"
+          ]
+        },
+        "resolution": {
+          "const": "overload_independent"
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "unknown"
+            ]
+          }
+        }
+      },
+      "dependentRequired": {
+        "resolution": ["candidates"],
+        "candidates": ["resolution"]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "operations"
+            ]
+          },
+          "then": {
+            "properties": {
+              "operation": {
+                "const": "unknown"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "configId": {
+      "type": "string",
+      "pattern": "^config:[^\\s]+$",
+      "not": { "pattern": "[\\r\\n]" }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "key", "dynamic", "definedIn", "declarations"],
+      "properties": {
+        "id": { "$ref": "#/$defs/configId" },
+        "kind": { "const": "config" },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\s]+$",
+          "not": { "pattern": "[\\r\\n]" }
+        },
+        "dynamic": { "type": "boolean" },
+        "definedIn": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/evidence" },
+          "description": "仅显式 --config-file 文件中的键位置；允许为空，绝不携带值。"
+        },
+        "declarations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/evidence" },
+          "description": "源码中的配置声明证据，按文件和行号排序；允许为空。"
+        },
+        "hasDefault": { "const": true }
+      },
+      "description": "ID 为 config:{key}；dynamic 表示集合或 Map 前缀，hasDefault 仅在存在默认值时为 true，不输出默认值文本。"
+    },
+    "readsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "kind", "origin", "certainty", "evidence"],
+      "properties": {
+        "from": { "$ref": "#/$defs/javaId" },
+        "to": { "$ref": "#/$defs/configId" },
+        "kind": { "const": "reads_config" },
+        "origin": { "const": "derived" },
+        "certainty": { "const": "certain" },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/evidence" }
+        }
+      },
+      "description": "确定的源码读取关系，不证明部署值或运行时读取。from/to 必须引用现有 symbol/config 节点，由程序测试验证。"
+    },
+    "testId": {
+      "type": "string",
+      "pattern": "^test:[^#\\r\\n]+#[^#(),\\s]+$"
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "className",
+        "methodName",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/testId"
+        },
+        "kind": {
+          "const": "test"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1
+        },
+        "methodName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "exercises": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "origin",
+        "certainty",
+        "evidence",
+        "mocked"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/testId"
+        },
+        "to": {
+          "$ref": "#/$defs/javaId"
+        },
+        "kind": {
+          "const": "exercises"
+        },
+        "origin": {
+          "const": "derived"
+        },
+        "certainty": {
+          "enum": [
+            "certain",
+            "ambiguous",
+            "unresolved"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "evidences": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "mocked": {
+          "type": "boolean"
+        }
+      }
+    },
+      "apiDocField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "type"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "example": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/apiDocField"
+            }
+          },
+          "truncated": {
+            "const": true
+          }
+        }
+      },
+      "apiDoc": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "response",
+          "evidence"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "permission": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "permitAll": {
+            "const": true
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "in",
+                "type"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "example": {
+                  "type": "string"
+                },
+                "children": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/apiDocField"
+                  }
+                },
+                "truncated": {
+                  "const": true
+                },
+                "in": {
+                  "enum": [
+                    "query",
+                    "path",
+                    "header"
+                  ]
+                },
+                "sourceType": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "fields"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/apiDocField"
+                }
+              }
+            }
+          },
+          "response": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "dataType",
+              "container",
+              "fields"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "dataType": {
+                "type": "string"
+              },
+              "container": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "CommonResult",
+                    "PageResult",
+                    "List",
+                    "Set",
+                    "Collection",
+                    "Iterable",
+                    "Optional",
+                    "ResponseEntity",
+                    "Array"
+                  ]
+                }
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/apiDocField"
+                }
+              }
+            }
+          },
+          "unresolved": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/evidence"
+            }
+          }
+        }
+      }
+  }
+}

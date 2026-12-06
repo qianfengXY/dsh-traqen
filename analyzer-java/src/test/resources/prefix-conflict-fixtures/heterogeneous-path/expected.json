@@ -1,0 +1,137 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /p/x",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/p/x",
+    "pathResolved" : true,
+    "declaredPath" : "/p/x",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/a/Declared.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/a/Declared.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }, {
+      "file" : "src/main/java/z/Prefixed.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ],
+    "pathCandidates" : [ {
+      "declaredPath" : "/p/x",
+      "pathOrigin" : "declared",
+      "evidence" : {
+        "file" : "src/main/java/a/Declared.java",
+        "startLine" : 6,
+        "endLine" : 6
+      }
+    }, {
+      "declaredPath" : "/x",
+      "pathOrigin" : "framework_rule",
+      "evidence" : {
+        "file" : "src/main/java/z/Prefixed.java",
+        "startLine" : 6,
+        "endLine" : 6
+      }
+    } ]
+  }, {
+    "id" : "java:sample.controller.admin.Prefixed#prefixed()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "sample.controller.admin.Prefixed",
+    "methodName" : "prefixed",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/z/Prefixed.java",
+      "startLine" : 6,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:sample.web.Declared#declared()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "sample.web.Declared",
+    "methodName" : "declared",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/a/Declared.java",
+      "startLine" : 6,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "rule:admin",
+    "kind" : "rule",
+    "description" : "Synthetic admin prefix rule",
+    "evidence" : {
+      "file" : "src/main/java/rules/Basis.java",
+      "startLine" : 2,
+      "endLine" : 2
+    },
+    "basis" : [ {
+      "file" : "src/main/java/rules/Basis.java",
+      "startLine" : 2,
+      "endLine" : 2,
+      "snippet" : "static final String PREFIX = \"/p\";"
+    } ],
+    "valid" : true
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /p/x",
+    "to" : "java:sample.controller.admin.Prefixed#prefixed()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/z/Prefixed.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /p/x",
+    "to" : "java:sample.web.Declared#declared()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/a/Declared.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /p/x",
+    "to" : "rule:admin",
+    "kind" : "path_rule",
+    "origin" : "declared_rule",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/z/Prefixed.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "ENTRYPOINT_PATH_CANDIDATES_CONFLICT",
+    "message" : "同一有效入口的声明路径或路径来源不一致；保留全部候选并将入口及相关边降为未解析。",
+    "evidence" : {
+      "file" : "src/main/java/a/Declared.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ]
+}

@@ -1,0 +1,97 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /path",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/path",
+    "pathResolved" : true,
+    "declaredPath" : "/path",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "http:GET /value",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/value",
+    "pathResolved" : true,
+    "declaredPath" : "/value",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:fixture.Aliases#method()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Aliases",
+    "methodName" : "method",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /path",
+    "to" : "java:fixture.Aliases#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:GET /value",
+    "to" : "java:fixture.Aliases#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "MAPPING_ALIASES_CONFLICT",
+    "message" : "value 与 path 同时出现，不猜测别名校验结果，保留全部候选。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ]
+}

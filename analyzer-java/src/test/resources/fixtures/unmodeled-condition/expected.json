@@ -1,0 +1,74 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:UNRESOLVED /filtered",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "UNRESOLVED",
+    "path" : "/filtered",
+    "pathResolved" : true,
+    "declaredPath" : "/filtered",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:fixture.Filtered#filter()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Filtered",
+    "methodName" : "filter",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:UNRESOLVED /filtered",
+    "to" : "java:fixture.Filtered#filter()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "HTTP_METHOD_UNRESOLVED",
+    "message" : "无法识别 HTTP method 表达式：Routes.VERB",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "code" : "MAPPING_CONDITION_NOT_MODELED",
+    "message" : "本版不建模映射条件 params，候选边降为未解析。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ]
+}

@@ -1,0 +1,23 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ ],
+  "edges" : [ ],
+  "diagnostics" : [ {
+    "code" : "ANNOTATION_IDENTITY_UNRESOLVED",
+    "message" : "无法仅凭源码导入确定映射注解身份，未提取该映射。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ]
+}

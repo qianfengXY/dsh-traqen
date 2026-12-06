@@ -1,0 +1,4 @@
+test/
+sandbox/
+__pycache__/
+*.pyc

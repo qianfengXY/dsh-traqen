@@ -1,0 +1,151 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /api/list",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/api/list",
+    "pathResolved" : true,
+    "declaredPath" : "/api/list",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "http:GET /api/{id}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/api/{id}",
+    "pathResolved" : true,
+    "declaredPath" : "/api/{id}",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "http:GET /v2/list",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/v2/list",
+    "pathResolved" : true,
+    "declaredPath" : "/v2/list",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "http:GET /v2/{id}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/v2/{id}",
+    "pathResolved" : true,
+    "declaredPath" : "/v2/{id}",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:fixture.Cartesian#list()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Cartesian",
+    "methodName" : "list",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 7
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /api/list",
+    "to" : "java:fixture.Cartesian#list()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /api/{id}",
+    "to" : "java:fixture.Cartesian#list()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /v2/list",
+    "to" : "java:fixture.Cartesian#list()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /v2/{id}",
+    "to" : "java:fixture.Cartesian#list()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ ]
+}

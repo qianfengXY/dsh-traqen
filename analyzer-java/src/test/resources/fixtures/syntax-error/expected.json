@@ -1,0 +1,23 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ ],
+  "edges" : [ ],
+  "diagnostics" : [ {
+    "code" : "JAVA_PARSE_ERROR",
+    "message" : "Java 源码无法解析，未提取该文件。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 1,
+      "endLine" : 1
+    }
+  } ]
+}

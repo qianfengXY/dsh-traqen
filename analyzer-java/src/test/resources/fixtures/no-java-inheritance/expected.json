@@ -1,0 +1,66 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /direct",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/direct",
+    "pathResolved" : true,
+    "declaredPath" : "/direct",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "java:fixture.Child#direct()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Child",
+    "methodName" : "direct",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /direct",
+    "to" : "java:fixture.Child#direct()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "INHERITANCE_NOT_ANALYZED",
+    "message" : "不提取父类或接口继承的映射；仅分析本类直接声明的方法，候选边降为未解析。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 9
+    }
+  } ]
+}

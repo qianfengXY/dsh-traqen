@@ -1,0 +1,21 @@
+{
+  "rules": [
+    {
+      "id": "admin",
+      "description": "Synthetic admin prefix rule",
+      "prefix": "/p",
+      "annotation": "org.springframework.web.bind.annotation.RestController",
+      "packagePattern": "**.controller.admin.**",
+      "basis": [
+        {
+          "file": "src/main/java/rules/Basis.java",
+          "startLine": 2,
+          "endLine": 2,
+          "snippet": "static final String PREFIX = \"/p\";"
+        }
+      ],
+      "overrideKeys": [],
+      "configFiles": []
+    }
+  ]
+}

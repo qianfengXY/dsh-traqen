@@ -1,0 +1,135 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET ?{Routes.BASE}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "Routes.BASE",
+    "pathResolved" : false,
+    "declaredPath" : "Routes.BASE",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ],
+    "pathInputs" : [ {
+      "classExpression" : "Routes.BASE",
+      "methodExpression" : "\"/list\"",
+      "evidence" : {
+        "file" : "src/main/java/Fixture.java",
+        "startLine" : 6,
+        "endLine" : 6
+      }
+    } ]
+  }, {
+    "id" : "http:POST ?{Routes.CHILD}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "Routes.CHILD",
+    "pathResolved" : false,
+    "declaredPath" : "Routes.CHILD",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ],
+    "pathInputs" : [ {
+      "classExpression" : "Routes.BASE",
+      "methodExpression" : "Routes.CHILD",
+      "evidence" : {
+        "file" : "src/main/java/Fixture.java",
+        "startLine" : 7,
+        "endLine" : 7
+      }
+    } ]
+  }, {
+    "id" : "java:fixture.UnknownBase#both()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.UnknownBase",
+    "methodName" : "both",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:fixture.UnknownBase#literal()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.UnknownBase",
+    "methodName" : "literal",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET ?{Routes.BASE}",
+    "to" : "java:fixture.UnknownBase#literal()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:POST ?{Routes.CHILD}",
+    "to" : "java:fixture.UnknownBase#both()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "PATH_EXPRESSION_UNRESOLVED",
+    "message" : "路径不是可直接使用的字符串字面量，不求值：Routes.BASE",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  }, {
+    "code" : "PATH_EXPRESSION_UNRESOLVED",
+    "message" : "路径不是可直接使用的字符串字面量，不求值：Routes.CHILD",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  } ]
+}

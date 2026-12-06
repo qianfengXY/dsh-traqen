@@ -1,0 +1,14 @@
+**/__pycache__/
+*.pyc
+.DS_Store
+node_modules/
+analyzer-java/target/
+plugins/dsh-yuanwei/runtime/
+plugins/dsh-yuanwei/LICENSE
+plugins/dsh-yuanwei/README.md
+plugins/dsh-yuanwei/THIRD_PARTY_NOTICES.md
+plugins/dsh-yuanwei/third_party_licenses/
+.toolchain/
+sandbox/
+dist/
+*.tgz

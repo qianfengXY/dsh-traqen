@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "按图寻源",
+    "description": "按图寻源: full-page Java source graphs from the DSH left navigation, with a workspace selector. Full rebuild after Git commits; retains the last successful graph. Uses committed snapshots, never edits the project or installs hooks. Configuration values are not displayed. Owner-only v1 requires Java 17+, Python 3 and Git. Command: /yuanwei."
+  }
+}

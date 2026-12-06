@@ -1,0 +1,200 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /a",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/a",
+    "pathResolved" : true,
+    "declaredPath" : "/a",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "http:GET /arrays",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/arrays",
+    "pathResolved" : true,
+    "declaredPath" : "/arrays",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "id" : "http:GET /b",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/b",
+    "pathResolved" : true,
+    "declaredPath" : "/b",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "http:GET /fallback",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/fallback",
+    "pathResolved" : true,
+    "declaredPath" : "/fallback",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    } ]
+  }, {
+    "id" : "java:demo.Controller#arrays(a.Token[],java.util.List,java.lang.String[])",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "arrays",
+    "paramTypes" : [ "a.Token[]", "java.util.List", "java.lang.String[]" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 11
+    }
+  }, {
+    "id" : "java:demo.Controller#fallback(Missing)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "fallback",
+    "paramTypes" : [ "Missing" ],
+    "paramTypesResolved" : false,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 13
+    }
+  }, {
+    "id" : "java:demo.Controller#same(a.Token)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "same",
+    "paramTypes" : [ "a.Token" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:demo.Controller#same(b.Token)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "same",
+    "paramTypes" : [ "b.Token" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 9
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /a",
+    "to" : "java:demo.Controller#same(a.Token)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:GET /arrays",
+    "to" : "java:demo.Controller#arrays(a.Token[],java.util.List,java.lang.String[])",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "from" : "http:GET /b",
+    "to" : "java:demo.Controller#same(b.Token)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "http:GET /fallback",
+    "to" : "java:demo.Controller#fallback(Missing)",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "PARAM_TYPE_UNRESOLVED",
+    "message" : "Method parameter type could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 13
+    }
+  } ]
+}

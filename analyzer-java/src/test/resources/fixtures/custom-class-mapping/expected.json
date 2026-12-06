@@ -1,0 +1,66 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /x",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/x",
+    "pathResolved" : true,
+    "declaredPath" : "/x",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    } ]
+  }, {
+    "id" : "java:demo.C#x()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.C",
+    "methodName" : "x",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 12
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /x",
+    "to" : "java:demo.C#x()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "CUSTOM_ANNOTATION_NOT_ANALYZED",
+    "message" : "不展开非标准注解的元注解；如其声明 HTTP 映射，本版无法提取：MyBase",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  } ]
+}

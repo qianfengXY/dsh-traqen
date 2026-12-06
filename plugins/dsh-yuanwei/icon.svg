@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="map-icon-title map-icon-desc">
+  <title id="map-icon-title">按图寻源</title>
+  <desc id="map-icon-desc">三折地图上，一条浅色路线穿过折面，抵达圆形证据点。</desc>
+  <path fill="#115347" d="M4 15.5 23 6l18 8 19-9.5v45L41 59l-18-8-19 9.5Z"/>
+  <path fill="#297B64" d="M4 15.5 23 6v45L4 60.5Z"/>
+  <path fill="#196A55" d="m41 14 19-9.5v45L41 59Z"/>
+  <path fill="#FFF4D9" d="M4 38.5 23 29l9 4 12-12 4.4 4.4-15 15L23 35.6l-19 9.5Z"/>
+  <circle cx="46" cy="22" r="8" fill="#FFF4D9"/>
+  <circle cx="46" cy="22" r="3.25" fill="#145C4D"/>
+</svg>

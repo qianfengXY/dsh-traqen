@@ -1,0 +1,378 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:ANY /any",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "ANY",
+    "path" : "/any",
+    "pathResolved" : true,
+    "declaredPath" : "/any",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    } ]
+  }, {
+    "id" : "http:DELETE /delete",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "DELETE",
+    "path" : "/delete",
+    "pathResolved" : true,
+    "declaredPath" : "/delete",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    } ]
+  }, {
+    "id" : "http:GET /get",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/get",
+    "pathResolved" : true,
+    "declaredPath" : "/get",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "http:HEAD /explicit",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "HEAD",
+    "path" : "/explicit",
+    "pathResolved" : true,
+    "declaredPath" : "/explicit",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    } ]
+  }, {
+    "id" : "http:OPTIONS /explicit",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "OPTIONS",
+    "path" : "/explicit",
+    "pathResolved" : true,
+    "declaredPath" : "/explicit",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    } ]
+  }, {
+    "id" : "http:PATCH /patch",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "PATCH",
+    "path" : "/patch",
+    "pathResolved" : true,
+    "declaredPath" : "/patch",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "id" : "http:POST /post",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "/post",
+    "pathResolved" : true,
+    "declaredPath" : "/post",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    } ]
+  }, {
+    "id" : "http:PUT /put",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "PUT",
+    "path" : "/put",
+    "pathResolved" : true,
+    "declaredPath" : "/put",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "http:TRACE /explicit",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "TRACE",
+    "path" : "/explicit",
+    "pathResolved" : true,
+    "declaredPath" : "/explicit",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    } ]
+  }, {
+    "id" : "java:fixture.Verbs#any()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "any",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    }
+  }, {
+    "id" : "java:fixture.Verbs#delete()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "delete",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  }, {
+    "id" : "java:fixture.Verbs#explicit()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "explicit",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "id" : "java:fixture.Verbs#get()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "get",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "id" : "java:fixture.Verbs#patch()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "patch",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "id" : "java:fixture.Verbs#post()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "post",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:fixture.Verbs#put()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Verbs",
+    "methodName" : "put",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:ANY /any",
+    "to" : "java:fixture.Verbs#any()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 11,
+      "endLine" : 11
+    }
+  }, {
+    "from" : "http:DELETE /delete",
+    "to" : "java:fixture.Verbs#delete()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  }, {
+    "from" : "http:GET /get",
+    "to" : "java:fixture.Verbs#get()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "http:HEAD /explicit",
+    "to" : "java:fixture.Verbs#explicit()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "from" : "http:OPTIONS /explicit",
+    "to" : "java:fixture.Verbs#explicit()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "from" : "http:PATCH /patch",
+    "to" : "java:fixture.Verbs#patch()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "from" : "http:POST /post",
+    "to" : "java:fixture.Verbs#post()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "from" : "http:PUT /put",
+    "to" : "java:fixture.Verbs#put()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "http:TRACE /explicit",
+    "to" : "java:fixture.Verbs#explicit()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  } ],
+  "diagnostics" : [ ]
+}

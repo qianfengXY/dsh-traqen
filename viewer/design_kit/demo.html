@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Traqen 详情页 · 视觉套件演示</title>
+<link rel="stylesheet" href="detail-kit.css"><style>body{margin:0}</style></head><body>
+<div class="tq-app">
+<header class="tq-header"><div class="tq-logo">traqen<i>.</i></div><nav class="tq-nav"><a href="#" aria-current="page">功能浏览</a><a href="#">关系图谱</a><a href="#">文档</a><a href="#">诊断</a></nav>
+<label class="tq-search"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input type="search" placeholder="搜索功能、接口、方法、表、配置键" aria-label="全局搜索"></label></header>
+<aside class="tq-side"><div class="tq-seg"><button type="button" aria-pressed="true">业务功能</button><button type="button" aria-pressed="false">API 接口</button></div>
+<div class="tq-legend-dots"><button type="button" aria-pressed="true"><span class="tq-dot ok"></span>链路可信</button><button type="button" aria-pressed="true"><span class="tq-dot warn"></span>待复核</button><button type="button" aria-pressed="true"><span class="tq-dot none"></span>无证据</button></div>
+<div id="tree"></div><p class="tq-side-note">默认展开到功能；点击箭头查看细分功能。</p></aside>
+<main class="tq-main"><section class="tq-mapcard" aria-label="关联线路图"><div id="stats"></div><div class="tq-canvas" id="canvas"></div><div id="foot"></div></section><div id="cards"></div></main>
+</div>
+<script src="detail-kit.js"></script>
+<script>
+const K=TraqenKit;
+const F=(n,t,s,o={})=>Object.assign({id:'f'+n,n,title:t,status:s},o);
+K.renderTree(document.getElementById('tree'),{docs:[
+ {id:'d1',n:'1',title:'应用与渠道',count:4,functions:[F('1.1','支付应用创建与维护','ok',{current:true,expanded:true,subs:[F('1.1.1','创建应用','ok'),F('1.1.2','修改与启用、停用','ok'),F('1.1.3','删除前确认无关联订单','warn'),F('1.1.4','应用回调地址约定','none')]}),F('1.2','支付渠道配置维护','warn'),F('1.3','获取应用开启的渠道编码','ok'),F('1.4','应用与渠道的数据依赖边界','warn')]},
+ {id:'d2',n:'2',title:'示例订单',count:4,functions:[F('2.1','创建示例订单并下单','ok'),F('2.2','示例订单支付回调','warn'),F('2.3','示例订单发起退款','warn'),F('2.4','示例订单退款回调','ok')]},
+ {id:'d6',n:'6',title:'说明与约定',count:2,functions:[F('6.1','运维联系与人工处置说明','none'),F('6.2','业务术语与文档维护约定','none')]}]});
+K.renderStats(document.getElementById('stats'),{name:'PayAppService#getApp',up:{total:2,types:[{label:'接口',count:1},{label:'方法',count:1}]},down:{total:2,types:[{label:'方法',count:1},{label:'表',count:1}]}});
+const R=[58,114,170,226,282];const nodes=[];
+nodes.push({id:'fn1',lane:'doc',x:10,y:58,sub:'功能',main:'支付应用创建与维护'},{id:'fn2',lane:'doc',x:10,y:226,sub:'功能 · 绑定此表',main:'应用与渠道的数据依赖边界'});
+const ents=[['POST','/pay/app/create'],['PUT','/pay/app/update'],['DELETE','/pay/app/delete'],['GET','/pay/app/get'],['GET','/pay/app/page']];
+ents.forEach((e,i)=>nodes.push({id:'e'+i,lane:'entry',x:182,y:R[i],sub:e[0],main:e[1],state:i===3?'up':'other'}));
+['#createApp','#updateApp','#deleteApp','#getApp','#getAppPage'].forEach((m,i)=>{
+ nodes.push({id:'c'+i,lane:'code',x:354,y:R[i],sub:'PayAppController',main:m,state:i===3?'up':'other'});
+ nodes.push({id:'s'+i,lane:'code',x:526,y:R[i],sub:'PayAppService +实现',main:m,state:i===3?'current':'other',hand:i===3?'current':null});});
+['#insert','#updateById','#deleteById','#selectById','#selectPage'].forEach((m,i)=>nodes.push({id:'m'+i,lane:'code',x:698,y:R[i],sub:'PayAppMapper',main:m,state:i===3?'down':'other'}));
+nodes.push({id:'t',lane:'data',x:884,y:158,sub:'表',main:'pay_app',state:'down',hand:'previous'});
+const yc=i=>80+56*i;const edges=[];
+[0,1,2].forEach(i=>edges.push({type:'weak',points:[[162,80],[172,80],[172,yc(i)],[182,yc(i)]]}));
+edges.push({type:'weak',points:[[162,248],[168,248],[168,366],[960,366],[960,210]]});
+[0,1,2,4].forEach(i=>{for(const [a,b] of [[334,354],[506,526],[678,698]])edges.push({type:'call',points:[[a,yc(i)],[b,yc(i)]]});});
+edges.push({type:'call',path:'up',points:[[334,248],[352,248]]},{type:'call',path:'up',points:[[506,248],[518,248]]},{type:'call',path:'down',points:[[684,248],[696,248]]});
+edges.push({type:'write',points:[[850,80],[856,80],[856,166],[884,166]]},{type:'write',points:[[850,136],[862,136],[862,174],[884,174]]},{type:'write',points:[[850,192],[868,192],[868,182],[884,182]]});
+edges.push({type:'read',points:[[884,200],[874,200],[874,304],[852,304]]},{type:'read',on:true,points:[[884,190],[879,190],[879,248],[854,248]]});
+K.renderMap(document.getElementById('canvas'),{width:1128,height:560,nodes,edges,lanes:[
+ {key:'doc',x:0,w:172,count:2},{key:'entry',x:172,w:172,count:5},{key:'code',x:344,w:516,countText:'15 / 76',layers:[{x:354,label:'第 1 层 · 处理方法'},{x:526,label:'第 2 层'},{x:698,label:'第 3 层',more:'还有 1 层'}]},
+ {key:'data',x:860,w:180,count:1},{key:'config',x:1040,w:44,count:0,collapsed:true},{key:'test',x:1084,w:44,count:131,collapsed:true}]});
+K.renderFoot(document.getElementById('foot'),{});
+K.renderCards(document.getElementById('cards'),{subjectName:'pay_app',steps:[{from:'PayAppService#getApp',rel:{kind:'call',dir:'down',label:'调用'},to:'PayAppMapper#selectById',loc:{label:'PayAppServiceImpl.java:116'}},{from:'PayAppMapper#selectById',rel:{kind:'read',label:'读取'},to:'pay_app',loc:{label:'BaseMapperX 默认方法'}}],currentName:'PayAppService#getApp',chips:[{lane:'entry',label:'接口 1'},{lane:'code',label:'方法 2'},{lane:'data',label:'表 1 · 读'},{label:'查看源码'}]});
+</script></body></html>

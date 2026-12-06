@@ -1,0 +1,97 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /multi",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/multi",
+    "pathResolved" : true,
+    "declaredPath" : "/multi",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "http:POST /multi",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "/multi",
+    "pathResolved" : true,
+    "declaredPath" : "/multi",
+    "pathOrigin" : "declared",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:fixture.Multiple#multi()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Multiple",
+    "methodName" : "multi",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 7
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /multi",
+    "to" : "java:fixture.Multiple#multi()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:POST /multi",
+    "to" : "java:fixture.Multiple#multi()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "MULTIPLE_METHOD_MAPPINGS",
+    "message" : "同一方法存在多个映射注解，保留全部候选但不判定运行时选择。",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 7
+    }
+  } ]
+}

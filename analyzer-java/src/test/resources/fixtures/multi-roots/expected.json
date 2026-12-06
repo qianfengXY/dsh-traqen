@@ -1,0 +1,101 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java/a", "src/main/java/b" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /a",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/a",
+    "pathResolved" : true,
+    "declaredPath" : "/a",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/a/A.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/a/A.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "http:POST /b",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "/b",
+    "pathResolved" : true,
+    "declaredPath" : "/b",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/b/B.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/b/B.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:fixture.A#method()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.A",
+    "methodName" : "method",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/a/A.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "java:fixture.B#method()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.B",
+    "methodName" : "method",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/b/B.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /a",
+    "to" : "java:fixture.A#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/a/A.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:POST /b",
+    "to" : "java:fixture.B#method()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/b/B.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ ]
+}

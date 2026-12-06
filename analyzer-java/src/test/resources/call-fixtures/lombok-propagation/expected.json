@@ -1,0 +1,184 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /lombok-propagation",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/lombok-propagation",
+    "pathResolved" : true,
+    "declaredPath" : "/lombok-propagation",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:demo.Controller#outer(java.lang.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "outer",
+    "paramTypes" : [ "java.lang.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 15,
+      "endLine" : 15
+    }
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 14
+    }
+  }, {
+    "id" : "java:demo.Service#load(java.lang.Long)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "load",
+    "paramTypes" : [ "java.lang.Long" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Service#load(java.lang.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "load",
+    "paramTypes" : [ "java.lang.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /lombok-propagation",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Controller#outer(java.lang.String)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "evidences" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#load(java.lang.Long)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "evidences" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#load(java.lang.String)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 11,
+      "endLine" : 11
+    },
+    "expression" : "dto.setId(\"wrong\")",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "expression" : "dto.getMissing()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 13,
+      "endLine" : 13
+    },
+    "expression" : "dto.getId(1)",
+    "reason" : "SYMBOL_UNSOLVED"
+  } ]
+}

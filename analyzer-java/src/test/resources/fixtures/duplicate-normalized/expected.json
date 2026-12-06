@@ -1,0 +1,85 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /dup",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/dup",
+    "pathResolved" : true,
+    "declaredPath" : "/dup",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }, {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    } ]
+  }, {
+    "id" : "java:fixture.Duplicate#first()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Duplicate",
+    "methodName" : "first",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "java:fixture.Duplicate#second()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Duplicate",
+    "methodName" : "second",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /dup",
+    "to" : "java:fixture.Duplicate#first()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:GET /dup",
+    "to" : "java:fixture.Duplicate#second()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 6,
+      "endLine" : 6
+    }
+  } ],
+  "diagnostics" : [ ]
+}

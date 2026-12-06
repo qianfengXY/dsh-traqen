@@ -1,0 +1,175 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /inherit/composed",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/inherit/composed",
+    "pathResolved" : true,
+    "declaredPath" : "/inherit/composed",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    } ]
+  }, {
+    "id" : "http:GET /inherit/default",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/inherit/default",
+    "pathResolved" : true,
+    "declaredPath" : "/inherit/default",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "http:POST /inherit/default",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "POST",
+    "path" : "/inherit/default",
+    "pathResolved" : true,
+    "declaredPath" : "/inherit/default",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    } ]
+  }, {
+    "id" : "http:PUT /inherit/override",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "PUT",
+    "path" : "/inherit/override",
+    "pathResolved" : true,
+    "declaredPath" : "/inherit/override",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    } ]
+  }, {
+    "id" : "java:fixture.InheritedMethods#composed()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.InheritedMethods",
+    "methodName" : "composed",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "id" : "java:fixture.InheritedMethods#inherited()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.InheritedMethods",
+    "methodName" : "inherited",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "id" : "java:fixture.InheritedMethods#overridden()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.InheritedMethods",
+    "methodName" : "overridden",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /inherit/composed",
+    "to" : "java:fixture.InheritedMethods#composed()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 10,
+      "endLine" : 10
+    }
+  }, {
+    "from" : "http:GET /inherit/default",
+    "to" : "java:fixture.InheritedMethods#inherited()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "http:POST /inherit/default",
+    "to" : "java:fixture.InheritedMethods#inherited()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 8,
+      "endLine" : 8
+    }
+  }, {
+    "from" : "http:PUT /inherit/override",
+    "to" : "java:fixture.InheritedMethods#overridden()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 9,
+      "endLine" : 9
+    }
+  } ],
+  "diagnostics" : [ ]
+}

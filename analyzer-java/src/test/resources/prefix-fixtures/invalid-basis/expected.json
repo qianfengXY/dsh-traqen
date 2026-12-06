@@ -1,0 +1,109 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET ?{/pay/get}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/pay/get",
+    "pathResolved" : false,
+    "declaredPath" : "/pay/get",
+    "pathOrigin" : "framework_rule",
+    "certainty" : "unresolved",
+    "declaredIn" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    } ]
+  }, {
+    "id" : "java:demo.controller.admin.Demo#get()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.controller.admin.Demo",
+    "methodName" : "get",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "rule:test-admin",
+    "kind" : "rule",
+    "description" : "admin test rule",
+    "evidence" : {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1
+    },
+    "basis" : [ {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1,
+      "snippet" : "missing proof"
+    } ],
+    "valid" : false
+  }, {
+    "id" : "rule:test-app",
+    "kind" : "rule",
+    "description" : "app test rule",
+    "evidence" : {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1
+    },
+    "basis" : [ {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1,
+      "snippet" : "prefix mechanics"
+    } ],
+    "valid" : true
+  } ],
+  "edges" : [ {
+    "from" : "http:GET ?{/pay/get}",
+    "to" : "java:demo.controller.admin.Demo#get()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "from" : "http:GET ?{/pay/get}",
+    "to" : "rule:test-admin",
+    "kind" : "path_rule",
+    "origin" : "declared_rule",
+    "certainty" : "unresolved",
+    "evidence" : {
+      "file" : "src/main/java/Demo.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "FRAMEWORK_RULE_BASIS_INVALID",
+    "message" : "test-admin: required source snippet is absent from the declared line range",
+    "evidence" : {
+      "file" : "src/main/java/Basis.java",
+      "startLine" : 1,
+      "endLine" : 1
+    }
+  } ]
+}

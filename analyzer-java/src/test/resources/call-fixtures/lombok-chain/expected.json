@@ -1,0 +1,319 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ],
+    "sourceRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /lombok-chain",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/lombok-chain",
+    "pathResolved" : true,
+    "declaredPath" : "/lombok-chain",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    } ]
+  }, {
+    "id" : "java:demo.Controller#run()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Controller",
+    "methodName" : "run",
+    "paramTypes" : [ ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 33
+    }
+  }, {
+    "id" : "java:demo.Service#accept(demo.Dto)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "accept",
+    "paramTypes" : [ "demo.Dto" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 5,
+      "endLine" : 5
+    }
+  }, {
+    "id" : "java:demo.Service#acceptBase(demo.GenericDto)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "acceptBase",
+    "paramTypes" : [ "demo.GenericDto" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 7,
+      "endLine" : 7
+    }
+  }, {
+    "id" : "java:demo.Service#load(java.lang.Long)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "load",
+    "paramTypes" : [ "java.lang.Long" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 3,
+      "endLine" : 3
+    }
+  }, {
+    "id" : "java:demo.Service#load(java.lang.String)",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "demo.Service",
+    "methodName" : "load",
+    "paramTypes" : [ "java.lang.String" ],
+    "paramTypesResolved" : true,
+    "evidence" : {
+      "file" : "src/main/java/demo/Service.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /lombok-chain",
+    "to" : "java:demo.Controller#run()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 12,
+      "endLine" : 12
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#accept(demo.Dto)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 16,
+      "endLine" : 16
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#acceptBase(demo.GenericDto)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 18,
+      "endLine" : 18
+    }
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#load(java.lang.Long)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    },
+    "evidences" : [ {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 14,
+      "endLine" : 14
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 17,
+      "endLine" : 17
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 19,
+      "endLine" : 19
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 21,
+      "endLine" : 21
+    }, {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 32,
+      "endLine" : 32
+    } ]
+  }, {
+    "from" : "java:demo.Controller#run()",
+    "to" : "java:demo.Service#load(java.lang.String)",
+    "kind" : "calls",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 15,
+      "endLine" : 15
+    }
+  } ],
+  "diagnostics" : [ {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 22,
+      "endLine" : 22
+    },
+    "expression" : "service.accept(plain.setId(6L))",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 23,
+      "endLine" : 23
+    },
+    "expression" : "dto.setMissing(1L)",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 24,
+      "endLine" : 24
+    },
+    "expression" : "dto.setId(\"wrong\")",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 25,
+      "endLine" : 25
+    },
+    "expression" : "dto.setId(unknownValue)",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 26,
+      "endLine" : 26
+    },
+    "expression" : "fluent.getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 27,
+      "endLine" : 27
+    },
+    "expression" : "prefixed.getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 28,
+      "endLine" : 28
+    },
+    "expression" : "unknown.setId(1L)",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 29,
+      "endLine" : 29
+    },
+    "expression" : "unsupported.getId()",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 30,
+      "endLine" : 30
+    },
+    "expression" : "dto.setId(\"bad\")",
+    "reason" : "SYMBOL_UNSOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 30,
+      "endLine" : 30
+    },
+    "expression" : "dto.setId(\"bad\").getId()",
+    "reason" : "RECEIVER_TYPE_UNRESOLVED"
+  }, {
+    "code" : "CALL_UNRESOLVED",
+    "message" : "Method call could not be resolved.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Controller.java",
+      "startLine" : 31,
+      "endLine" : 31
+    },
+    "expression" : "service.accept(dto.setFixed(7L))",
+    "reason" : "ARGUMENT_TYPE_UNRESOLVED"
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Fluent.java",
+      "startLine" : 2,
+      "endLine" : 6
+    }
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/Prefixed.java",
+      "startLine" : 2,
+      "endLine" : 6
+    }
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/UnknownChain.java",
+      "startLine" : 2,
+      "endLine" : 6
+    }
+  }, {
+    "code" : "LOMBOK_CONFIG_UNSUPPORTED",
+    "message" : "Lombok accessor options are unsupported; generated names and return types are not assumed.",
+    "evidence" : {
+      "file" : "src/main/java/demo/UnknownOption.java",
+      "startLine" : 2,
+      "endLine" : 6
+    }
+  } ]
+}

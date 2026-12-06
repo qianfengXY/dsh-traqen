@@ -1,0 +1,58 @@
+{
+  "schemaVersion" : "0.7",
+  "source" : {
+    "repo" : "https://example.invalid/fixture.git",
+    "commit" : "0000000000000000000000000000000000000000",
+    "scanRoots" : [ "src/main/java" ]
+  },
+  "analyzer" : {
+    "name" : "traqen-analyzer-java",
+    "version" : "0.7.0"
+  },
+  "nodes" : [ {
+    "id" : "http:GET /中文/{名称}",
+    "kind" : "entrypoint",
+    "protocol" : "http",
+    "httpMethod" : "GET",
+    "path" : "/中文/{名称}",
+    "pathResolved" : true,
+    "declaredPath" : "/中文/{名称}",
+    "pathOrigin" : "declared",
+    "certainty" : "certain",
+    "declaredIn" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 4,
+      "endLine" : 4
+    },
+    "declarations" : [ {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 4,
+      "endLine" : 4
+    } ]
+  }, {
+    "id" : "java:fixture.Qualified#unicode()",
+    "kind" : "symbol",
+    "symbolKind" : "method",
+    "className" : "fixture.Qualified",
+    "methodName" : "unicode",
+    "paramTypes" : [ ],
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  } ],
+  "edges" : [ {
+    "from" : "http:GET /中文/{名称}",
+    "to" : "java:fixture.Qualified#unicode()",
+    "kind" : "handled_by",
+    "origin" : "derived",
+    "certainty" : "certain",
+    "evidence" : {
+      "file" : "src/main/java/Fixture.java",
+      "startLine" : 4,
+      "endLine" : 4
+    }
+  } ],
+  "diagnostics" : [ ]
+}
