@@ -1,3 +1,4 @@
+import {samePath} from './platform.js';
 import {RunJournal,makeRunRecord,runCounts,captureTopology} from './run-history.js';
 import {scopedAnalysis} from './pending-projection.js';
 import {preferenceValue,viewerPreferences} from './view-preferences.js';
@@ -189,12 +190,12 @@ export class WorkspaceEngine {
     let existingTree, accepted;
     try {
       const target = path.join(state.cache, 'ai-last-good.json');
-      if (await fs.realpath(target) !== target) throw Error('linked pointer');
+      if (!samePath(await fs.realpath(target),target)) throw Error('linked pointer');
       const raw = await fs.readFile(target); if (raw.length > 65536) throw Error('large pointer');
       const pointer = JSON.parse(raw);
       if (pointer.version !== 1 || pointer.root !== state.root || !SHA.test(pointer.sourceCommit ?? '') || !BUILD.test(pointer.buildId ?? '')) throw Error('invalid pointer');
       const file = path.join(state.cache, pointer.buildId, 'ai-features.json');
-      if (await fs.realpath(file) !== file) throw Error('linked features');
+      if (!samePath(await fs.realpath(file),file)) throw Error('linked features');
       const stat = await fs.stat(file); if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error('invalid features');
       const featureBytes = await fs.readFile(file), data = JSON.parse(featureBytes);
       if (data.source?.indexCommit !== pointer.sourceCommit || !Array.isArray(data.features) || !data.features.length) throw Error('invalid features');

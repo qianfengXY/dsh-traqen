@@ -1,4 +1,5 @@
 import {watchStages} from './stage-watch.js';
+import {nullDevice,samePath,gitReadOptions,gitErrorLine,detectPython,javaNames,windowsTreeKill} from './platform.js';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,11 +19,13 @@ export async function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     // A private process group owns Python's Git child as well as the direct process.
     const grouped = process.platform !== 'win32';
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-    Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
-    const child = spawn(command, args, { cwd: options.cwd, env, stdio: ['ignore', 'pipe', 'ignore'], detached: grouped });
-    const chunks = []; let length = 0, failure = null, escalation;
-    const kill = signal => { try { if (grouped && Number.isSafeInteger(child.pid) && child.pid > 1) process.kill(-child.pid, signal); else child.kill(signal); } catch { /* already exited */ } };
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+    Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: nullDevice(), GIT_CONFIG_GLOBAL: nullDevice(), GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
+    const isGit=/^git(?:\.exe)?$/i.test(path.basename(command));
+    const child = spawn(command, args, { cwd: options.cwd, env, stdio: ['ignore', 'pipe', isGit?'pipe':'ignore'], detached: grouped, windowsHide:true });
+    const chunks = [], stderr = []; let length = 0, stderrBytes=0, failure = null, escalation, treeRequested=false;
+    child.stderr?.on('data',data=>{if(stderrBytes<2048){stderr.push(data.subarray(0,2048-stderrBytes));stderrBytes+=data.length;}});
+    const kill = signal => { try { if (grouped && Number.isSafeInteger(child.pid) && child.pid > 1) process.kill(-child.pid, signal); else if(!grouped&&Number.isSafeInteger(child.pid)&&child.pid>1&&!treeRequested){treeRequested=true;const spec=windowsTreeKill(child.pid);const killer=spawn(spec.command,spec.args,{stdio:'ignore',windowsHide:true});killer.on('error',()=>{try{child.kill(signal);}catch{}});} else if(child.exitCode===null)child.kill(signal); } catch { /* already exited */ } };
     const stop = reason => { if (failure) return; failure = reason; kill('SIGTERM'); escalation = setTimeout(() => kill('SIGKILL'), 1000); };
     const abort = () => stop('分析已取消');
     const timer = setTimeout(() => stop('分析超时'), options.timeout ?? 180000);
@@ -31,20 +34,21 @@ export async function run(command, args, options = {}) {
     if (options.signal?.aborted) abort();
     child.stdout.on('data', data => { length += data.length; if (length > (options.limit ?? 8 * 1024 * 1024)) stop('分析输出超过限制'); else if (!failure) chunks.push(data); });
     child.on('error', () => { cleanup(); kill('SIGKILL'); reject(new SafeError(`无法启动 ${path.basename(command)}`)); });
-    child.on('close', code => { cleanup(); if (failure) { kill('SIGKILL'); reject(new SafeError(failure)); } else if (code !== 0) reject(new SafeError(`${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`)); else resolve(Buffer.concat(chunks)); });
+    child.on('close', code => { cleanup(); if (failure) { kill('SIGKILL'); reject(new SafeError(failure)); } else if (code !== 0) reject(new SafeError(isGit?`git 执行失败 (${code})：${gitErrorLine(Buffer.concat(stderr).toString('utf8'))}`:`${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`)); else resolve(Buffer.concat(chunks)); });
   });
 }
-const GIT_READ_OPTIONS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
-export async function git(root, ...args) { return (await run('git', [...GIT_READ_OPTIONS, '-C', root, ...args], { timeout: 15000, limit: 65536 })).toString().trim(); }
+export async function git(root, ...args) { return (await run('git', [...gitReadOptions(root), '-C', root, ...args], { timeout: 15000, limit: 65536 })).toString().trim(); }
+let pythonSpec;
+export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;return run(spec.command,[...spec.args,...args],options);}
 const exists = async p => { try { await fs.access(p); return true; } catch { return false; } };
 export async function validateRoot(input) {
   if (typeof input !== 'string' || !path.isAbsolute(input)) throw new SafeError('请选择绝对路径的工程文件夹');
   const root = await fs.realpath(input).catch(() => { throw new SafeError('工程文件夹不存在'); });
   if (!(await fs.stat(root)).isDirectory()) throw new SafeError('请选择文件夹');
   const top = await git(root, 'rev-parse', '--show-toplevel');
-  if (await fs.realpath(top) !== root) throw new SafeError('请选择 Git 仓库根目录（支持多模块）');
+  if (!samePath(await fs.realpath(top),root)) throw new SafeError('请选择 Git 仓库根目录（支持多模块）');
   if (!(await Promise.all(['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'].map(f => exists(path.join(root, f))))).some(Boolean)) throw new SafeError('此工作区不是 Java 工程根；请选择含 Maven / Gradle 构建文件的工程文件夹');
-  const files = await run('git', [...GIT_READ_OPTIONS, '-C', root, 'ls-files', '-z', '*.java'], { timeout: 15000 });
+  const files = await run('git', [...gitReadOptions(root), '-C', root, 'ls-files', '-z', '*.java'], { timeout: 15000 });
   if (!files.toString().split('\0').some(f => /(^|\/)src\/(main|test)\/java\/.+\.java$/.test(f))) throw new SafeError('未找到已提交的 src/main/java 或 src/test/java 源码');
   const head = await git(root, 'rev-parse', '--verify', 'HEAD^{commit}');
   if (!SHA.test(head)) throw new SafeError('第一版仅支持 SHA-1 Git 仓库和已有提交');
@@ -75,11 +79,10 @@ export { WorkspaceEngine } from './analysis-engine.js';
 export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{}, previousBuildId, experimentalEngine = false }) {
   const startedAt = Date.now();
   const buildId = `build-${randomUUID()}`, dest = path.join(cache, buildId); await fs.mkdir(dest, { mode: 0o700 });
-  const localJava = path.resolve(PACKAGE, '../../.toolchain/jdk/Contents/Home/bin/java');
-  const homeJava = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java') : null;
-  const java = homeJava && await exists(homeJava) ? homeJava : await exists(localJava) ? localJava : 'java';
-  const python = await exists('/opt/homebrew/bin/python3') ? '/opt/homebrew/bin/python3' : 'python3';
-  if (!experimentalEngine) await run(python, [path.join(PACKAGE, 'snapshot.py'), '--repo', root, '--commit', commit, '--out', path.join(dest, 'snapshot')], { timeout: 120000, limit: 65536, signal });
+  const javaSpec=javaNames(process.env.JAVA_HOME);
+  const localJava = path.resolve(PACKAGE, '../../.toolchain/jdk/Contents/Home/bin',javaSpec.fallback);
+  const java = javaSpec.home && await exists(javaSpec.home) ? javaSpec.home : await exists(localJava) ? localJava : javaSpec.fallback;
+  if (!experimentalEngine) await runPython( [path.join(PACKAGE, 'snapshot.py'), '--repo', root, '--commit', commit, '--out', path.join(dest, 'snapshot')], { timeout: 120000, limit: 65536, signal });
   const jar = path.join(PACKAGE, 'runtime', 'traqen-java.jar');
   if (!await exists(jar)) throw new SafeError('缺少分析器，请运行 prepare-runtime.py 后重试（不需要重启 DSH）');
   const index = path.join(dest, 'index.json'), graphPath = path.join(dest, 'view.html');
@@ -89,7 +92,7 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   const stop=watchStages(path.join(dest,'analyzer-progress.json'),onProgress);
   try {
   if (!experimentalEngine) await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: 180000, signal });
-  const details = JSON.parse((await run(python, [path.join(PACKAGE, 'product_incremental.py'), experimentalEngine ? 'experimental' : 'facts',
+  const details = JSON.parse((await runPython([path.join(PACKAGE, 'product_incremental.py'), experimentalEngine ? 'experimental' : 'facts',
     '--repo', root, '--commit', commit, '--directory', dest, '--cache', path.resolve(cache), '--java', java, ...(previousBuildId?['--previous-build',previousBuildId]:[])], { timeout: 600000, signal })).toString());
   if(details.incremental)onProgress({incremental:details.incremental});
   const computation = { ...(details.computation ?? { path: 'full', engineMode: 'full', reason: 'default-full-computation' }), elapsedMs: Date.now() - startedAt };
@@ -101,10 +104,9 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
 }
 
 async function bridge(command, { root, cache, signal, mode, onProgress=()=>{} }, result) {
-  const python = await exists('/opt/homebrew/bin/python3') ? '/opt/homebrew/bin/python3' : 'python3';
   const dest = path.join(cache, result.buildId);
   const stop=watchStages(path.join(dest,'stage-events.json'),onProgress);
-  try { return JSON.parse((await run(python, [path.join(PACKAGE, 'analysis_bridge.py'), command,
+  try { return JSON.parse((await runPython([path.join(PACKAGE, 'analysis_bridge.py'), command,
     '--index', path.join(dest, 'index.json'), '--snapshot', path.join(dest, 'snapshot'),
     '--out', path.join(dest, 'view.html'), '--cache-root', path.resolve(cache), '--repo', root,
     ...(mode ? ['--mode', mode] : [])],

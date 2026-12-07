@@ -1,4 +1,5 @@
 import {preferenceBootstrap,decorateViewer} from './view-preferences.js';
+import {samePath} from './platform.js';
 import {FRONTEND_VERSION,graphDeliveryVersion,refreshNoticeScript} from './client-delivery.js';
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -29,7 +30,7 @@ async function graphDocument(state, head, version, prefs={}) {
   if (!state.graphPath) return json(409, { error: '图谱尚未生成' });
   if (!state.cache || !/^build-[a-zA-Z0-9-]+$/.test(state.buildId)) throw new SafeError('图谱缓存路径无效');
   const expected = path.join(state.cache, state.buildId, 'view.html');
-  if (path.resolve(state.graphPath) !== expected || await fs.realpath(expected) !== expected) throw new SafeError('图谱缓存路径无效');
+  if (!samePath(state.graphPath,expected) || !samePath(await fs.realpath(expected),expected)) throw new SafeError('图谱缓存路径无效');
   const file = await fs.open(expected, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = await file.stat(); if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw new SafeError('图谱缓存无效或过大');

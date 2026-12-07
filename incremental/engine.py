@@ -165,11 +165,11 @@ class Engine:
         self.shadow = shadow
         self.downstream = downstream or whole_graph
         self.candidate_transform = candidate_transform  # deterministic fault injection for oracle tests only
-        self.env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in os.environ}
-        self.env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', PYTHONDONTWRITEBYTECODE='1')
+        self.env = {k: value for k, value in os.environ.items() if k.upper() in {'PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'PATHEXT', 'JAVA_HOME'}}
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0', PYTHONDONTWRITEBYTECODE='1')
 
     def git(self, *args):
-        return subprocess.check_output(['git', '-C', str(self.repository), '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', *args], env=self.env, stderr=subprocess.DEVNULL)
+        return subprocess.check_output(['git', '-C', str(self.repository), '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.fsmonitor=false', '-c', 'safe.directory=' + self.repository.as_posix(), *args], env=self.env, stderr=subprocess.DEVNULL)
 
     def tree(self, commit):
         # Resolve once; all subsequent reads are pinned to this immutable object.

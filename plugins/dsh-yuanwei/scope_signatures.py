@@ -17,10 +17,10 @@ def mapper_sql_signatures(repo, commit):
     Nonstandard resource locations and runtime/dynamic SQL resolution are not claimed.
     The return value contains namespace + digest only, never SQL text/literal values.
     """
-    from snapshot import GIT_OPTIONS, git_environment
+    from snapshot import repository_options, git_environment
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Pinned SQL revision required')
-    command = ['git', *GIT_OPTIONS, '-C', str(repo)]
+    command = ['git', *repository_options(repo), '-C', str(repo)]
     env = git_environment()
     listing = subprocess.run([*command, 'ls-tree', '-r', '-z', commit], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30).stdout
@@ -85,13 +85,13 @@ def referenced_config_signatures(repo, commit, index):
     Covers ordinary properties and indentation-based scalar YAML mappings; profile,
     environment and dynamic/list YAML resolution are explicitly not runtime claims.
     """
-    from snapshot import GIT_OPTIONS, git_environment
+    from snapshot import repository_options, git_environment
     if not re.fullmatch(r'[0-9a-f]{40}', commit): raise ValueError('Pinned config revision required')
     keys = {str(n.get('key') or n.get('name') or '') for n in index.get('nodes', []) if n.get('kind') == 'config'}
     keys = {k for k in keys if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,255}', k)}
     if not keys: return {}
     if len(keys)>512: raise ValueError('Referenced configuration key limit')
-    command=['git',*GIT_OPTIONS,'-C',str(repo)]
+    command=['git',*repository_options(repo),'-C',str(repo)]
     listing=subprocess.run([*command,'ls-tree','-r','-z',commit],env=git_environment(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True,timeout=30).stdout
     found=set()
     for row in listing.split(b'\0'):

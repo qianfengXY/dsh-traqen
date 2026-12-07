@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from generate_plugin import add_project_paths, load_runtime
-from snapshot import git_environment, GIT_OPTIONS
+from snapshot import git_environment, repository_options
 
 MAX_INDEX = 64 * 1024 * 1024
 MAX_DOCUMENT = 256 * 1024
@@ -102,7 +102,7 @@ def strict_source():
     from _yuanwei_viewer.feature_verify import CommitSource
     class StrictCommitSource(CommitSource):
         def _git(self, *args):
-            process = subprocess.Popen(['git', *GIT_OPTIONS, '-C', str(self.root), *args],
+            process = subprocess.Popen(['git', *repository_options(self.root), '-C', str(self.root), *args],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                        env=git_environment())
             try:

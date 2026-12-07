@@ -62,7 +62,8 @@
     "view-preferences.js",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "third_party_licenses"
+    "third_party_licenses",
+    "platform.js"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

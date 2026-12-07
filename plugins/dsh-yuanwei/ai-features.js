@@ -2,7 +2,8 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
-import { SafeError, run, git } from './core.js';
+import { SafeError, run, runPython, git } from './core.js';
+import {directorySyncSupported} from './platform.js';
 import {extractScopedPatch,patchProtocol,patchOutputBudget,patchRequest} from './patch-contracts.js';
 import {saveCallAudit} from './failure-audit.js';
 
@@ -168,8 +169,11 @@ export async function atomicJson(target, value, root) {
   await noLinks(target, root);
   await fs.rename(temp, target);
   // Persist the rename before any network request is admitted.
-  const directory = await fs.open(path.dirname(target), 'r');
-  try { await directory.sync(); } finally { await directory.close(); }
+  // Windows does not expose directory handles through this API; the file was synced above.
+  if(directorySyncSupported()){
+    const directory = await fs.open(path.dirname(target), 'r');
+    try { await directory.sync(); } finally { await directory.close(); }
+  }
 }
 async function assertTree(directory, root) {
   await noLinks(directory, root);
@@ -182,10 +186,10 @@ async function assertTree(directory, root) {
 
 /** Explicit-only auxiliary model call. Constructing/status/estimate never stream. */
 export class AIFeatureService {
-  constructor({ llm, cacheRoot, groupCacheRoot, planRoot, runner = run, now = () => Date.now(), python = 'python3' } = {}) {
+  constructor({ llm, cacheRoot, groupCacheRoot, planRoot, runner = run, now = () => Date.now(), python } = {}) {
     if (!cacheRoot || !path.isAbsolute(cacheRoot)) throw new SafeError('AI 缓存根必须是绝对路径');
     this.llm = llm; this.cacheRoot = path.resolve(cacheRoot); this.groupCacheRoot = groupCacheRoot ?? path.join(this.cacheRoot, 'feature-groups-v1'); this.planRoot = planRoot ?? path.join(this.cacheRoot, 'feature-plans-v1');
-    this.runner = runner; this.now = now; this.python = python;
+    this.runner = runner===run&&python==null ? (command,args,options)=>command==='python3'?runPython(args,options):run(command,args,options) : runner; this.now = now; this.python = python??'python3';
     this.jobs = new Map(); this.records = new Map(); this.disposed = false;
   }
   assertOpen() { if (this.disposed) throw new SafeError('AI 服务已卸载'); }

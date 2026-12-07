@@ -9,7 +9,17 @@ DSH 插件：把已提交的 Java 工程组织成 **业务功能 → 接口 → 
 - DSH：`>=0.2.2-rc.3 <0.2.3-0`。
 - Node.js：`>=24.9.0`；Python：`>=3.10`；Git；Java：**17 或更高版本**。
 - 从源码构建另需 Maven **3.9+**。首次 Maven 构建需获取公共依赖；无需 npm 依赖安装。
-- DSH 启动环境须能找到 `python3`、`git`、`java`，或为 Java 设置 `JAVA_HOME`。
+- DSH 启动环境须能找到 Python 3.10+（Windows 优先 `py -3`）、`git`、`java`，或为 Java 设置 `JAVA_HOME`。
+
+## Windows（v0.1.1）
+
+
+- 安装 Git for Windows、Python **3.10+**（建议安装 `py` 启动器）和 JDK **17+**，确保 DSH 的启动环境 PATH 可找到工具。可在终端检查 `git --version`、`py -3 --version`、`java -version`；插件不会修改系统 PATH 或重启 DSH。
+- Windows 按 `py -3` → `python` → `python3` 探测，并实际检查版本；商店占位程序和过旧解释器不算成功。`JAVA_HOME` 使用 `bin/java.exe`，支持带空格的路径。POSIX 保留现有解释器优先级。
+- Git 的空设备在 Windows 为 `NUL`，POSIX 为 `/dev/null`；仍隔离系统／全局 Git 配置、禁用 hooks/fsmonitor、网络与 lazy fetch。**仅对用户明确选择／此前绑定的仓库根，给本次只读命令传 `-c safe.directory=<根路径>`**，不修改全局配置，不使用 `*`。后续导出仍借用对象库，在插件自有 bare 上下文禁用 filters／attributes，不执行语料脚本。Git 失败显示脱敏后的 stderr 首行；配置取值、URL 与认证内容不显示。
+- 本机路径仅在 Windows 按规范化分隔符与不区分大小写比较；图谱 ID、Git 文件路径和源码行号保持原值。CRLF 不改写。Windows 不可用名称、反斜杠／盘符逃逸及大小写冲突的归档会拒绝，不合并或覆盖源码。
+- 「选择工程文件夹」复用 DSH 官方 `workspace.picker`（列出已有工作区，宿主提供目录选择时也能添加）。菜单锚定实际点击按钮；无工厂、空工厂、工厂异常或失效工作区均有可见提示，可改填绝对路径再绑定。打开选择器／绑定本身不启动分析。
+- Windows 取消使用 `taskkill /PID <本任务子进程> /T /F`，不按程序名批量终止、不调用 shell；POSIX 仍终止自有进程组。这里只完成模拟分支、当前 macOS 与合成工程回归，真实 Windows 行为仍待真实 Windows 测试机验收；Windows ACL 不等同于 POSIX `0600` 权限。
 
 ## 从源码构建、测试和打包
 

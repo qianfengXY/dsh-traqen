@@ -30,7 +30,7 @@ function text(tree) {
   if (typeof tree !== 'object') return String(tree);
   return Array.isArray(tree) ? tree.map(text).join('') : tree.children.map(text).join('');
 }
-function harness(t, language = 'zh') {
+function harness(t, language = 'zh', renderFactorySlot) {
   let cursor = 0, slots = [], dirty = false, mounted = false, effects = [], tree, Panel, locale, now = 0, timerId = 0, lateUpdates = 0;
   const calls = [], cleanups = [], listeners = new Map(), timers = new Map();
   const react = {
@@ -44,7 +44,7 @@ function harness(t, language = 'zh') {
     useEffect(effect, deps) { const id = cursor++; if (!slots[id] || deps.some((value, index) => !Object.is(value, slots[id].deps[index]))) effects.push({ id, effect, deps }); },
   };
   const translate = key => locale?.[language][key] ?? key;
-  const props = () => ({ t: translate, useWorkspaceList: selector => selector({ items: workspaces }) });
+  const props = () => ({ t: translate, renderFactorySlot, useWorkspaceList: selector => selector({ items: workspaces }) });
   const render = () => {
     mounted = true; dirty = false; cursor = 0; tree = Panel(props());
     const pending = effects; effects = [];
@@ -112,6 +112,17 @@ const summary = h => h.find(node => node.props.className === 'yuanwei-status-sum
 async function settings(h, payload = catalog(), preferences = { autoUpdate: false }) { await h.click('设置'); await h.reply('settings.json', payload); await h.reply('preferences.json', preferences); }
 async function save(h, autoIncremental = false) { await h.reply('settings.json', catalog()); const preferences = { autoIncrementalUpdate:autoIncremental }; assert.deepEqual(JSON.parse(h.pending('preferences.json').options.body), preferences); await h.reply('preferences.json', preferences); }
 async function confirm(h, value = preview()) { await h.click('重新分析'); await h.reply('analysis-preview.json', value); await h.confirm(); }
+
+test('T81 missing workspace picker reports a reason and manual Windows path remains usable',async t=>{
+ const h=await ready(t,current({state:'unbound',hasGraph:false,root:null}));await h.click('选择工程文件夹');assert.match(h.text,/选择器暂不可用/);await h.change('工程绝对路径','C:\\Demo Project\\repo');await h.click('绑定工程');assert.deepEqual(JSON.parse(h.pending('bind').options.body),{root:'C:\\Demo Project\\repo'});await h.reply('bind',{error:'git 执行失败 (128)：fatal: detected dubious ownership'},400);assert.match(h.text,/dubious ownership/);assert.equal(modelCalls(h).length,0);
+});
+test('T81 workspace picker is anchored to the actual triggering button and selection never starts analysis',async t=>{
+ let picked;const h=harness(t,'zh',(name,props)=>{assert.equal(name,'workspace.picker');picked=props;return {type:'div',props:{'data-picker-fixture':true},children:[]};});await h.mount();await h.reply('status.json',current({state:'unbound',hasGraph:false,root:null}));const anchor={getBoundingClientRect(){return{top:0,left:0};}};h.button('选择工程文件夹').props.onClick({currentTarget:anchor});await h.flush();assert.equal(picked.anchorRef.current,anchor);picked.onPick('b');await h.flush();assert.equal(h.field('工程绝对路径').props.value,'/fixture/b');assert.equal(count(h,'bind'),0);assert.equal(modelCalls(h).length,0);
+});
+test('T81 empty or throwing workspace factory and invalid selection remain visible failures',async t=>{
+ for(const factory of [()=>null,()=>{throw Error('fixture');}]){const h=harness(t,'zh',factory);await h.mount();await h.reply('status.json',current({state:'unbound',hasGraph:false,root:null}));h.button('选择工程文件夹').props.onClick({currentTarget:{}});await h.flush();assert.match(h.text,/选择器暂不可用/);assert.equal(modelCalls(h).length,0);await h.dispose();}
+ let picked;const h=harness(t,'zh',(_,props)=>{picked=props;return{type:'div',props:{},children:[]};});await h.mount();await h.reply('status.json',current({state:'unbound',hasGraph:false,root:null}));h.button('选择工程文件夹').props.onClick({currentTarget:{}});await h.flush();picked.onPick('missing');await h.flush();assert.match(h.text,/没有本机路径/);assert.equal(modelCalls(h).length,0);
+});
 
 test('T76 toolbar retains start/settings and adds one progress page entry, one status and no old AI block', async t => {
   const h = await ready(t, current({ ai: { state: 'ready', sourceCommit: 'a'.repeat(40), usage: { inputTokens: 4, outputTokens: 2 } } }));

@@ -11,25 +11,47 @@ import tarfile
 import tempfile
 
 JAVA = re.compile(r'(?:^|/)src/(main|test)/java/.+\.java$')
-GIT_OPTIONS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+GIT_OPTIONS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull]
+
+
+def repository_options(repo):
+    # Explicit per-command trust, never a global safe.directory or wildcard.
+    return [*GIT_OPTIONS, '-c', 'safe.directory=' + Path(repo).resolve().as_posix()]
 
 
 def git_environment():
-    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_GLOBAL='/dev/null',
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='',
                GIT_NO_REPLACE_OBJECTS='1', GIT_OPTIONAL_LOCKS='0')
     return env
 
 
-def extract(command, env, commit, patterns, out):
+def archive_parts(name, windows=None):
+    """Reject paths that could escape or alias the Java-only snapshot on Windows."""
+    windows = os.name == 'nt' if windows is None else windows
+    parts = PurePosixPath(name).parts
+    if not parts or '..' in parts or PurePosixPath(name).is_absolute() or '\\' in name or ':' in name:
+        raise ValueError('unsafe archive path')
+    if windows:
+        for part in parts:
+            stem = part.split('.')[0].upper()
+            if (part.endswith((' ', '.')) or re.search(r'[<>"|?*\x00-\x1f]', part)
+                    or stem in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'(?:COM|LPT)[1-9]', stem)):
+                raise ValueError('unsupported Windows archive filename')
+    return parts
+
+
+def extract(command, env, commit, patterns, out, *, windows=None):
+    windows = os.name == 'nt' if windows is None else windows
     process = subprocess.Popen([*command, 'archive', '--format=tar', commit, '--', *patterns],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     try:
         total = 0
+        seen = set()
         with tarfile.open(fileobj=process.stdout, mode='r|') as archive:
             for count, member in enumerate(archive):
-                parts = PurePosixPath(member.name).parts
+                parts = archive_parts(member.name, windows)
                 if count > 200000 or member.size > 64 * 1024 * 1024:
                     raise ValueError('snapshot size limit')
                 if not parts or '..' in parts or PurePosixPath(member.name).is_absolute():
@@ -41,6 +63,10 @@ def extract(command, env, commit, patterns, out):
                 total += member.size
                 if total > 1024 * 1024 * 1024:
                     raise ValueError('snapshot size limit')
+                key = '/'.join(parts).casefold() if windows else '/'.join(parts)
+                if key in seen:
+                    raise ValueError('archive filename collision')
+                seen.add(key)
                 target = out.joinpath(*parts)
                 target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with archive.extractfile(member) as source, target.open('xb') as dest:
@@ -60,7 +86,7 @@ def snapshot(repo, commit, out):
         raise ValueError('invalid commit')
     repo = Path(repo).resolve(strict=True)
     env = git_environment()
-    source = ['git', *GIT_OPTIONS, '-C', str(repo)]
+    source = ['git', *repository_options(repo), '-C', str(repo)]
     # Read names only before export; metadata commands never invoke checkout filters.
     names = subprocess.Popen([*source, 'ls-tree', '-r', '--name-only', '-z', commit],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
@@ -84,7 +110,7 @@ def snapshot(repo, commit, out):
         raise ValueError('no standard Java sources')
     location = subprocess.run([*source, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30, env=env)
-    objects = Path(location.stdout.decode('utf8').rstrip('\n')).resolve(strict=True)
+    objects = Path(location.stdout.decode('utf8').rstrip('\r\n')).resolve(strict=True)
     if not objects.is_dir() or any(os.path.lexists(objects / 'info' / name) for name in ('alternates', 'http-alternates')):
         raise ValueError('alternate object stores unsupported in plugin v1')
     out = Path(out).resolve()

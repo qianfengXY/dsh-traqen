@@ -240,7 +240,7 @@ function harness(items = workspaces, initialSession = 'session-a') {
       const call = calls.find(call => call.pending && isResource(call, file)); assert.ok(call, `No pending ${file}`);
       call.fail(error); await flush(); return call;
     },
-    async click(label) { this.button(label).props.onClick(); await flush(); },
+    async click(label) { const button=this.button(label);button.props.onClick({currentTarget:button}); await flush(); },
     async input(value) { assert.ok(this.find('input')); this.find('input').props.onChange({ target: { value } }); await flush(); },
     async selectWorkspace(value) {
       const select = this.nodes.find(node => node.type === 'select' && node.props['aria-label'] === panelTranslate('workspace'));

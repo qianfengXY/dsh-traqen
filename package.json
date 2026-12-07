@@ -4,10 +4,13 @@
   "private": true,
   "license": "MIT",
   "description": "Source workspace for the Traqen DSH plugin",
-  "engines": {"node": ">=24.9.0", "dsh": ">=0.2.2-rc.3 <0.2.3-0"},
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+  },
   "scripts": {
-    "build": "python3 scripts/build.py",
-    "test": "node --test plugins/dsh-yuanwei/test/*.test.js",
-    "pack": "python3 scripts/pack.py"
+    "build": "node scripts/python.mjs build",
+    "test": "node --test plugins/dsh-yuanwei/test/*.test.js && node scripts/python.mjs windows-test",
+    "pack": "node scripts/python.mjs pack"
   }
 }
