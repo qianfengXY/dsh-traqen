@@ -29,7 +29,7 @@ npm run pack
 
 `test` 运行插件单元测试；其中模型、DSH 环境和工程均为自建夹具/内存 mock，不连接真实模型或业务工程。构建生成的 `runtime/`、测试临时文件与发布包均不进入 Git。
 
-`pack` 校验准备好的运行时，生成 **`dist/dsh-traqen-0.1.0.tgz`** 和 SHA-256。包内插件的兼容名称仍为 `dsh-yuanwei`，以保持既有模块与资源标识一致；GitHub 仓库与发布归档名为 `dsh-traqen`。
+`pack` 校验准备好的运行时，生成 **`dist/dsh-traqen-0.1.1.tgz`** 和 SHA-256。包内插件的兼容名称仍为 `dsh-yuanwei`，以保持既有模块与资源标识一致；GitHub 仓库与发布归档名为 `dsh-traqen`。
 
 需要重复构建时，重新执行上述命令即可。Maven 的标准 `MAVEN_ARGS` 可用于指定离线缓存/公共镜像；不要将私有仓库凭据写进本仓库。发布包带预构建运行时，安装者不需要 Maven。
 
@@ -37,10 +37,10 @@ npm run pack
 
 ### 安装发布包
 
-1. 将 `dsh-traqen-0.1.0.tgz` 解压到准备长期保留的目录；例如：
+1. 将 `dsh-traqen-0.1.1.tgz` 解压到准备长期保留的目录；例如：
    ```sh
    mkdir -p /path/to/traqen-plugin
-   tar -xzf /path/to/dsh-traqen-0.1.0.tgz -C /path/to/traqen-plugin
+   tar -xzf /path/to/dsh-traqen-0.1.1.tgz -C /path/to/traqen-plugin
    ```
 2. 在 DSH 的 **插件 → 添加插件 → 本地路径**，选择解压后的 **`/path/to/traqen-plugin/package`**（含插件清单的目录）。仅通过 DSH 官方安装界面操作，不手改 profile。
 3. 按 DSH 提示启用“按图寻源”。若已经安装旧的本地开发版本，先在插件界面停用旧行，避免重复注册。
@@ -62,6 +62,7 @@ npm run pack
 ## 已知局限与隐私边界
 
 - 仅 Java/Spring 静态分析，覆盖常见 Spring MVC、Repository/JPA、MyBatis 与测试源码关联；不运行被分析工程。
+- v0.1.1 增加 MyBatis-Plus `IService<T>` / `ServiceImpl<M,T>` 的有限源码先验：只为能证明实体及表的终结操作建立读写关系；链式 builder 工厂不算 I/O。缺失祖先不会连带屏蔽本类可精确证明的私有方法、注入字段调用。套件更新为 1.23.2，未解析调用使用完整表达式卡片；无功能树自动回退到接口图。
 - 反射、动态分派、运行时配置、隐式级联/事务行为等可能无法证明，不补造关系。自定义框架前缀/任务入口需要显式可核对规则，本包不附内部项目规则。
 - 测试线表示源码中的直接/间接关联，**不是运行时覆盖率**。
 - 生成说明仅发送有界的源码/签名与依据片段；不承诺能识别业务代码中所有形式的秘密。使用前应确认组织允许相关源码发送给所选模型。

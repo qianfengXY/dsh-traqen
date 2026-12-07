@@ -677,10 +677,25 @@ CONTENT_DETAIL_JS = CONFIG_ENVIRONMENTS_JS + DIAGNOSTIC_EXPLANATIONS_JS + r'''
   }
   function kitDetailUnresolvedCalls(ids){
     const calls=t47MethodCalls(ids);if(!calls.length)return null;
-    return {kind:'table',title:'未能解析的调用 · '+calls.length,t47UnresolvedCalls:true,source:{kind:'parsed'},
-      columns:[{key:'location',label:'源码位置'},{key:'expression',label:'原始表达式',mono:true},{key:'explanation',label:'说明 / 未确认影响'},{key:'category',label:'类别'},{key:'gap',label:'是否可能漏线'}],
+    return {kind:'text',text:[],title:'未能解析的调用 · '+calls.length,t47UnresolvedCalls:true,source:{kind:'parsed'},
       rows:calls.map(call=>({location:call.evidence?.file?kitDetailSourceLink(call.evidence):'位置未记录',expression:call.expression,expressionFull:call.expression,explanation:t59DiagnosticExplanation({...call,code:'CALL_UNRESOLVED'})+' '+t59DiagnosticImpact({...call,code:'CALL_UNRESOLVED'}),category:t47CategoryLabel(call),gap:t47PossibleGap(call)?'是':call.filled===true?'否 · 已补线':'否 · 链路叶子'})),
       note:'分类及已补线状态来自索引，不凭类型缺失认定依赖库。只有未知计入节点 ?N；生成 / 框架调用是否可能漏线仍按已补线状态标注。诊断本身不是已确认关系；点击位置查看原始源码。'};
+  }
+  function kitUnresolvedCards(host,section){
+    for(const row of section.rows||[]){
+      const card=document.createElement('article');card.className='t80-call-card';
+      const head=document.createElement('div');head.className='t80-call-head';
+      const link=typeof row.location==='object'?document.createElement('a'):document.createElement('span');
+      const full=typeof row.location==='object'?row.location.label:row.location;
+      link.textContent=String(full||'位置未记录').split(/[\\/]/).at(-1);link.title=full||'';link.className='t80-call-location';
+      if(typeof row.location==='object'){link.href=row.location.href||'#';link.addEventListener('click',e=>{e.preventDefault();row.location.onClick?.();});}
+      head.append(link);
+      for(const text of [row.category,'可能漏线：'+row.gap]){const tag=document.createElement('span');tag.className='t80-call-tag';tag.textContent=text;head.append(tag);}
+      const code=document.createElement('pre');code.className='t80-call-expression';code.textContent=row.expressionFull||row.expression||'';
+      const details=document.createElement('details'),summary=document.createElement('summary'),reason=document.createElement('p');
+      summary.textContent='说明 / 未确认影响';reason.textContent=row.explanation;details.append(summary,reason);card.append(head,code,details);host.append(card);
+    }
+    if(section.note){const note=document.createElement('p');note.className='t80-call-note';note.textContent=section.note;host.append(note);}
   }
   function kitDetailModel(id){
     const raw=kitDetailRaw(id),node=t17Graph.nodes[id],type=node?.type||(functions[id]?'function':{entrypoint:raw?.protocol==='job'?'task':'entry',symbol:'method',data_operation:'method',table:'table',test:'test',config:'config'}[raw?.kind]);
@@ -716,9 +731,8 @@ CONTENT_DETAIL_JS = CONFIG_ENVIRONMENTS_JS + DIAGNOSTIC_EXPLANATIONS_JS + r'''
         if(section.checkDetails)rendered[i].dataset.t40CheckDetails='feature';
         if(section.t47UnresolvedCalls){
           rendered[i].dataset.t47UnresolvedCalls='true';
-          // Host-only native hover: keep the accepted kit bundle unchanged.
-          const cells=rendered[i].querySelectorAll('tbody tr');
-          section.rows.forEach((row,j)=>{const cell=cells[j]?.children[1];if(cell)cell.title=row.expressionFull||'';});
+          // Page-owned cards, not a kit table or a vendor style override.
+          kitUnresolvedCards(rendered[i],section);
         }
         if(section.collapsed){
           // Host-only disclosure around the kit-rendered list; the visual kit

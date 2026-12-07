@@ -268,6 +268,10 @@ GRAPH_JS = r'''
       levels:Object.fromEntries(instances.map(item => [item.id,item.level])),implementation:true,depth,dataLevel,
       rootEdgeIndexes:record.rootEdgeIndexes || [],omittedLayers:Object.fromEntries(Object.keys(omittedLayers).sort(graphCompare).map(key => [key,omittedLayers[key]]))};
   }
+  function graphDefaultMode(graph) {
+    if(Object.values(graph.nodes||{}).some(node=>node.type==='function'))return 'functionTables';
+    return graph.global?.entryTables?.edges?.length?'entryTables':'entryCode';
+  }
   function graphSelect(graph, options) {
     const requests = options.requests || [], centerID = options.centerID || (!options.mode && requests.length ? requests[0].id : null);
     if (!options.mode && graphNode(graph,centerID) && graphNode(graph,centerID).type === 'function') {
@@ -425,8 +429,8 @@ GRAPH_JS = r'''
 
   const graphTypeLabels = {function:'业务功能',entry:'接口',task:'定时任务',method:'方法',table:'数据表',test:'测试',config:'配置'};
   const graphRelationLabels = {function_entry:'文档描述 · 接口',function_method:'功能可达方法',function_table:'功能读写表',function_test:'功能静态测试关联',handled_by:'处理',calls:'调用',implemented_by:'实现',registers:'注册回调',accesses:'读写表',reads_config:'读取配置',exercises:'测试静态调用',shared_data:'共用数据（功能对）',shared_methods:'共用方法（功能对）',entry_table:'接口读写表'};
-  const graphModes = {functionTables:'功能 ↔ 数据表',sharedData:'功能 ↔ 功能（共用数据）',sharedMethods:'功能 ↔ 共用方法',entryTables:'接口 ↔ 数据表'};
-  let graphState = {center:null,mode:'functionTables',depth:2,requests:[],selected:null,showRelated:false,writesOnly:false,filters:{types:['function','entry','task','method','table','config'],relations:Object.keys(graphRelationLabels),hideUnscanned:true,showMocked:false,certainOnly:false,showWrite:true,showRead:true}};
+  const graphModes = {functionTables:'功能 ↔ 数据表',sharedData:'功能 ↔ 功能（共用数据）',sharedMethods:'功能 ↔ 共用方法',entryTables:'接口 ↔ 数据表',entryCode:'接口 ↔ 代码'};
+  let graphState = {center:null,mode:graphDefaultMode(graphData()),depth:2,requests:[],selected:null,showRelated:false,writesOnly:false,filters:{types:['function','entry','task','method','table','config'],relations:Object.keys(graphRelationLabels),hideUnscanned:true,showMocked:false,certainOnly:false,showWrite:true,showRead:true}};
   let graphCurrent = null;
   function graphData() { return (payload.workbench || {}).graph || {nodes:{},edges:[],adjacency:{},global:{}}; }
   function graphLabel(id) { const node = graphNode(graphData(),id); return node ? node.label || id : id; }
@@ -441,7 +445,7 @@ GRAPH_JS = r'''
     const collapsed = typeof matchMedia === 'function' && matchMedia('(max-width:1000px)').matches;
     const implementation = !!(state.center && Object.prototype.hasOwnProperty.call(graph.implementations || {},state.center));
     const relationKinds = implementation ? ['function_entry','function_method','handled_by','calls','implemented_by','registers','accesses','reads_config'] : Object.keys(graphRelationLabels).filter(kind => !state.center || !graphSummaryKinds.includes(kind));
-    return '<details class="graph-filters-panel"' + (collapsed ? '' : ' open') + '><summary>图谱筛选与图例 · 展开/收起</summary><div class="graph-filters"><div class="graph-mode-tabs"><a href="#graph"' + (!state.center ? ' class="active" aria-current="page"' : '') + '>全局</a><span' + (state.center ? ' class="active"' : '') + '>单点展开</span></div>'
+    return '<details class="graph-filters-panel"' + (collapsed ? '' : ' open') + '><summary title="图谱筛选与图例 · 点击展开或收起" aria-label="图谱筛选与图例 · 展开或收起">图谱筛选与图例 · 展开/收起</summary><div class="graph-filters"><div class="graph-mode-tabs"><a href="#graph"' + (!state.center ? ' class="active" aria-current="page"' : '') + '>全局</a><span' + (state.center ? ' class="active"' : '') + '>单点展开</span></div>'
       + '<label class="graph-field">从任意节点出发<input id="graph-center-search" type="search" autocomplete="off" placeholder="功能、接口、任务、方法、表、测试、配置键"></label><div id="graph-center-results" class="graph-center-results" aria-live="polite"></div>'
       + (state.center ? '<h2>图谱中心</h2><p class="small">' + escape(graphLabel(state.center)) + '</p><label class="graph-field">' + (implementation ? '调用深度' : '展开层数') + ' <strong id="graph-depth-label">' + state.depth + '</strong><input id="graph-depth" type="range" min="' + (implementation ? '0' : '1') + '" max="6" value="' + state.depth + '"></label>' : '<h2>全局图显示哪两层</h2>' + Object.entries(graphModes).map(([key,label]) => graphFilterRow('<input type="radio" name="graph-mode" value="' + key + '"' + (state.mode === key ? ' checked' : '') + '>',label)).join(''))
       + (implementation ? '<h2>功能实现视图</h2>' + graphFilterRow('<input id="graph-related" type="checkbox"' + (state.showRelated ? ' checked' : '') + '>','显示相关功能（仅共用数据）') + graphFilterRow('<input id="graph-writes-only" type="checkbox"' + (state.writesOnly ? ' checked' : '') + '>','只看写表路径') + '<p class="small muted">调用深度从处理方法起算；表/配置固定最右。写表路径按完整预计算实现图反向保留，之后才应用深度与150节点上限。</p>' : '')

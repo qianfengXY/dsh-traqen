@@ -60,9 +60,10 @@ class PluginEngine(Engine):
         self.progress = progress
         self.java = java
         super().__init__(repository, cache / 'experimental-engine', cache_base=cache, shadow=True)
-        basis = Path(repository) / 'yudao-framework/yudao-spring-boot-starter-web/src/main/java/cn/iocoder/yudao/framework/web/config/WebProperties.java'
-        if basis.is_file():
-            self.options += ['--rules', str(Path(__file__).parent / 'source-rules.json')]
+        rules_file = Path(__file__).parent / 'source-rules.json'
+        configured = json.loads(rules_file.read_text())
+        if any(isinstance(configured.get(key), list) and configured[key] for key in ('rules', 'jobRules')):
+            self.options += ['--rules', str(rules_file)]
 
     def key(self):
         return digest({'engine': VERSION, 'host': 't61c-java-only-v1', 'jar': digest((RUNTIME / 'traqen-java.jar').read_bytes()),

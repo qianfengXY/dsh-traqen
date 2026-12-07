@@ -21,6 +21,7 @@ if __package__:
     from .selection_coverage import SELECTION_COVERAGE_JS
     from .top_bar import TOP_BAR_JS
     from .page_scroll import PAGE_SCROLL_JS, PAGE_SCROLL_CSS
+    from .page_polish import PAGE_POLISH_CSS
 else:
     from preferences import PREFERENCES_JS
     from relation_depth import RELATION_DEPTH_JS
@@ -31,11 +32,12 @@ else:
     from selection_coverage import SELECTION_COVERAGE_JS
     from top_bar import TOP_BAR_JS
     from page_scroll import PAGE_SCROLL_JS, PAGE_SCROLL_CSS
+    from page_polish import PAGE_POLISH_CSS
 
 KIT_DIR = Path(__file__).with_name('design_kit')
 KIT_HASHES = {
-    'detail-kit.css': 'f59d6f3464af6a5b3253b721be907652dce4dd3a5de75168f55ceab3af27ae8f',
-    'detail-kit.js': '3cc0ffe9e5abe40a6ad4f64ca3735c7e3dd78ee7f13d06b991bb2d21e7037464',
+    'detail-kit.css': '362867397868b93f0a53cf025ecc47838c47fe5072b01555eff0a7272e72429d',
+    'detail-kit.js': 'e6113969bc608764ed28b1ae124aa098b878ca98fc518f556653bc2720d07e1b',
 }
 
 
@@ -248,10 +250,11 @@ KIT_ADAPTER_JS = RELATION_DEPTH_JS + DISPLAY_SCOPE_JS + CONTENT_DETAIL_JS + BELO
         const children=item.children||[];
         if(children.some(c=>['entry','task'].includes(c.type))){
           const functions=children.map((c,i)=>{
-            const node=byID.get(c.id),f={id:c.id,n:'',title:c.label,status:kitStatuses[c.chainStatus]||(['fresh','verified'].includes(c.status)?'ok':c.status==='undocumented'?'none':'warn'),current:c.id===t17Current,href:node?nodeRoute(node):t17Route(c.id)};
+            const node=byID.get(c.id),f={id:c.id,n:'',title:c.relativeLabel||c.label,status:kitStatuses[c.chainStatus]||(['fresh','verified'].includes(c.status)?'ok':c.status==='undocumented'?'none':'warn'),current:c.id===t17Current,href:node?nodeRoute(node):t17Route(c.id)};
             routes.set(f.id,f.href);return f;
           }).filter(f=>kitEnabled.has(f.status));
-          docs.push({id:item.id,n:'',title:[...path,item.label].join(' / '),count:children.length,expanded:explorerState.open.get(item.id)!==false,functions});
+          const title=[...path,item.label].filter((part,i,all)=>part&&part!==all[i-1]).reduce((text,part)=>!text?part:part.startsWith('/')&&text.startsWith('/')?text.replace(/\/$/,'')+part:text+' · '+part,'');
+          docs.push({id:item.id,n:'',title,count:children.length,expanded:explorerState.open.get(item.id)!==false,functions});
         }else children.forEach(c=>visit(c,[...path,item.label]));
       };
       (workbench.apiTree||[]).forEach(d=>visit(d,[]));
@@ -264,6 +267,7 @@ KIT_ADAPTER_JS = RELATION_DEPTH_JS + DISPLAY_SCOPE_JS + CONTENT_DETAIL_JS + BELO
     const tree='<div class="tq-seg"><button type="button" data-kit-tab="business" aria-pressed="'+(explorerState.tab==='business')+'">业务功能</button><button type="button" data-kit-tab="api" aria-pressed="'+(explorerState.tab==='api')+'">API 接口</button></div><div class="tq-legend-dots">'+labels.map(([s,label])=>'<button type="button" data-kit-status="'+s+'" aria-pressed="'+kitEnabled.has(s)+'"><span class="tq-dot '+s+'"></span>'+label+'</button>').join('')+'</div><div id="kit-tree"></div><p class="tq-side-note">默认展开到功能；点击箭头查看细分功能。</p>'+((workbench.unassignedEntries||[]).length?'<p class="tq-side-note"><a href="#unassigned">未归属接口 '+workbench.unassignedEntries.length+' ↗</a></p>':'');
     side.innerHTML=kitActive?tree:'<div class="kit-tree-surface">'+tree+'</div>';
     TraqenKit.renderTree($('#kit-tree'),kitTreeModel());
+    if(explorerState.tab==='api')$$('[data-tree-item]',side).forEach(row=>{const node=byID.get(row.dataset.treeItem);if(node)row.title=node.protocol==='job'?(node.beanName||node.className||node.id):(node.httpMethod||'')+' '+(node.path||'');});
     $$('[data-kit-tab]',side).forEach(b=>b.onclick=()=>{explorerState.tab=b.dataset.kitTab;renderExplorer();});
     $$('[data-kit-status]',side).forEach(b=>b.onclick=()=>{const s=b.dataset.kitStatus;kitEnabled.has(s)?kitEnabled.delete(s):kitEnabled.add(s);renderExplorer();});
   }
@@ -344,6 +348,10 @@ KIT_ADAPTER_JS = RELATION_DEPTH_JS + DISPLAY_SCOPE_JS + CONTENT_DETAIL_JS + BELO
     // original unresolved-call detail table, but never project a map badge.
     if(node.lane==='test'||node.type==='test'||members.every(id=>t17Graph.nodes[id]?.type==='test'))return null;
     return t47NodeBadge(members);
+  }
+  function kitBadgeAction(event){
+    const badge=event.target.closest('[data-t59-unresolved-node]');if(!badge)return false;
+    event.preventDefault();event.stopImmediatePropagation();kitLastClick=null;kitOpenUnresolved(badge.dataset.t59UnresolvedNode);return true;
   }
   function kitOpenUnresolved(id){
     kitDetailSetView('node');
@@ -616,11 +624,12 @@ KIT_ADAPTER_JS = RELATION_DEPTH_JS + DISPLAY_SCOPE_JS + CONTENT_DETAIL_JS + BELO
   // whose first click has already replaced the rendered node.
   document.addEventListener('click',event=>{
     const el=event.target.closest('.tq-node');if(!el||!kitActive)return;
+    if(kitBadgeAction(event))return;
     event.preventDefault();event.stopImmediatePropagation();const id=el.dataset.node,now=performance.now(),first=kitLastClick;
     if(event.isTrusted&&event.detail>0&&first?.id===id&&now-first.at<450){kitLastClick=null;kitLastDouble={id,at:now};Object.assign(t17State(t17Current),first.before);t17Navigate(id,first.before.selected);}
     else{kitLastClick=event.isTrusted&&event.detail>0?{id,at:now,before:t23Snapshot()}:null;t17Choose(id,false);}
   },true);
-  document.addEventListener('dblclick',event=>{const n=event.target.closest('.tq-node');if(!n||!kitActive)return;event.preventDefault();event.stopImmediatePropagation();if(kitLastDouble?.id===n.dataset.node&&performance.now()-kitLastDouble.at<500)return;t17Navigate(n.dataset.node);},true);
+  document.addEventListener('dblclick',event=>{const n=event.target.closest('.tq-node');if(!n||!kitActive)return;event.preventDefault();event.stopImmediatePropagation();if(event.target.closest('[data-t59-unresolved-node]'))return;if(kitLastDouble?.id===n.dataset.node&&performance.now()-kitLastDouble.at<500)return;t17Navigate(n.dataset.node);},true);
   globalThis.__t47Inspect=(id=t17Current?t17State(t17Current).selected:null)=>({id,kitVersion:TraqenKit.version,calls:id?t47MethodCalls(kitDetailMethodMembers(id)):[],badge:id?t47NodeBadge(kitDetailMethodMembers(id)):null,summary:t47CallSummary(diagnostics),markers:(kitModel?.nodes||[]).filter(n=>n.unresolved).map(n=>({id:n.id,members:n.members||[n.id],unresolved:n.unresolved}))});
   globalThis.__t43Inspect=()=>({subject:t17Current,selected:t17Current?t17State(t17Current).selected:null,items:kitGraphSearchData,stats:t17Current?kitMapStats(t17State(t17Current).selected):null});
   globalThis.__t43InspectFor=id=>({items:kitGraphSearchItems(id,null)});
@@ -659,6 +668,7 @@ def kit_template(result, layout_js):
     result = result[:start] + styles + result[end:]
     result = result.replace('</head>', '<style id="traqen-design-kit">' + kit_asset('detail-kit.css') + '</style>\n<style id="t63-page-scroll">' + PAGE_SCROLL_CSS + '</style>\n<style id="t68-coverage-layering">.tq-plane{isolation:isolate}.tq-plane>.tq-lanebg{z-index:0}.tq-plane>.tq-edges{z-index:1}.tq-plane>.tq-node{z-index:2}.tq-plane>.tq-strip,.tq-plane>.tq-pill,.tq-plane>.tq-layer,.tq-plane>.tq-strip-note{z-index:3}</style>\n</head>')
     # Separate script, byte-exact contents, outside the host strict-mode closure.
+    result = result.replace('</head>', '<style id="t80-page-polish">' + PAGE_POLISH_CSS + '</style>\n</head>')
     result = result.replace('<body>', '<body>\n<script id="traqen-preferences">' + PREFERENCES_JS + '</script>\n<script id="traqen-design-kit-js">' + kit_asset('detail-kit.js') + '</script>')
     insertion = result.index('\n  let lastSourceTrigger')
     result = result[:insertion] + layout_js + KIT_ADAPTER_JS + result[insertion:]

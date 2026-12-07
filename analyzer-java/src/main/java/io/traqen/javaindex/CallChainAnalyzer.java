@@ -100,6 +100,7 @@ public final class CallChainAnalyzer {
                 .filter(t -> !t.testSource && !t.duplicate && t.anonymous == null)
                 .map(t -> new ApiDocExtractor.Source(t.name, t.file, t.ast)).toList());
         analyzer.dataOperations(linked, sourceRoots);
+        if (frameworkInference) analyzer.serviceOperations(linked, sourceRoots);
         // Defaults are an additive syntax-only pass after every historical resolver/cache user.
         if (!noConfigValues) ConfigDefaults.enrich(linked, sources);
         // T47 is deliberately last: proof/classification must not perturb historical inference.
@@ -656,8 +657,12 @@ public final class CallChainAnalyzer {
             }
             catch (RuntimeException | StackOverflowError original) {
                 Optional<MethodUsage> assisted = resolveWithAccessorTypes(caller, call, 0);
-                if (assisted.isEmpty()) throw original;
-                resolved = assisted.get().getDeclaration();
+                if (assisted.isPresent()) resolved = assisted.get().getDeclaration();
+                else {
+                    Optional<ResolvedMethodDeclaration> local = frameworkInference ? exactPrivateCall(caller,call) : Optional.empty();
+                    if (local.isEmpty()) throw original;
+                    resolved = local.get();
+                }
             }
         }
         catch (RuntimeException | StackOverflowError failure) {
@@ -704,6 +709,28 @@ public final class CallChainAnalyzer {
         if (hasAnnotation(target.ast, "org.springframework.scheduling.annotation.Async"))
             edges.get(caller.id() + "\u0000" + target.id() + "\u0000calls").async = true;
         enqueue(target);
+    }
+
+    /** A missing ancestor cannot hide an exact, private declaration owned by this class.
+     * No arity-only/assignable/varargs guess is allowed here. */
+    private Optional<ResolvedMethodDeclaration> exactPrivateCall(MethodInfo caller,MethodCallExpr call) {
+        if (caller.type.duplicate || caller.type.testSource) return Optional.empty();
+        if (call.getScope().isPresent() && (!(call.getScope().get() instanceof ThisExpr self) || self.getTypeName().isPresent())) return Optional.empty();
+        List<ResolvedMethodDeclaration> candidates=new ArrayList<>();
+        for(MethodInfo target:caller.type.methods) {
+            if(!target.ast.isPrivate() || !target.ast.getNameAsString().equals(call.getNameAsString()) || target.ast.getParameters().size()!=call.getArguments().size() || caller.ast.isStatic()&&!target.ast.isStatic())continue;
+            try {
+                boolean exact=true;
+                for(int i=0;i<call.getArguments().size();i++) {
+                    var parameter=target.ast.getParameter(i);
+                    if(parameter.isVarArgs()){exact=false;break;}
+                    var actual=expressionType(caller,call.getArgument(i),0);
+                    if(actual.isEmpty() || !parameter.getType().resolve().describe().equals(actual.get().describe())){exact=false;break;}
+                }
+                if(exact)candidates.add(target.ast.resolve());
+            } catch(RuntimeException|StackOverflowError unavailable) { /* Keep unresolved. */ }
+        }
+        return candidates.size()==1?Optional.of(candidates.get(0)):Optional.empty();
     }
 
     /** Opt-in source-bound fallback. Never selects an arbitrary receiver or an overloaded declaration. */
@@ -905,11 +932,28 @@ public final class CallChainAnalyzer {
                     result = accessor.isPresent() ? accessor : resolveWithAccessorTypes(caller, call, depth + 1).map(MethodUsage::returnType);
                     if (result.isEmpty()) result = lombokBuilder(caller, call, depth + 1).flatMap(LombokBuilderModel.Call::type);
                 } else result = lombokLogModel.expressionType(expression, caller.type.ast, this::logSettings);
+                if (result.isEmpty() && frameworkInference) result=ownSourceValueType(caller,expression);
             }
             expressionTypes.put(expression, result);
             return result;
         } finally { expressionsInProgress.remove(expression); }
     }
+    private Optional<ResolvedType> ownSourceValueType(MethodInfo caller,Expression expression) {
+        if(caller.type.duplicate)return Optional.empty();
+        String name;
+        if(expression instanceof NameExpr value) {
+            name=value.getNameAsString();
+            var parameters=caller.ast.getParameters().stream().filter(p->p.getNameAsString().equals(name)).toList();
+            if(parameters.size()==1)try{return Optional.of(parameters.get(0).getType().resolve());}catch(RuntimeException|StackOverflowError unavailable){return Optional.empty();}
+            // A local declaration anywhere in the method is a conservative shadowing veto.
+            if(caller.ast.findAll(VariableDeclarator.class).stream().anyMatch(v->v.getNameAsString().equals(name)))return Optional.empty();
+        } else if(expression instanceof FieldAccessExpr value && value.getScope() instanceof ThisExpr self && self.getTypeName().isEmpty())name=value.getNameAsString();
+        else return Optional.empty();
+        var fields=caller.type.ast.getFields().stream().flatMap(f->f.getVariables().stream()).filter(v->v.getNameAsString().equals(name)).toList();
+        if(fields.size()!=1)return Optional.empty();
+        try{return Optional.of(fields.get(0).getType().resolve());}catch(RuntimeException|StackOverflowError unavailable){return Optional.empty();}
+    }
+
     private Optional<LombokBuilderModel.Call> lombokBuilder(MethodInfo caller, MethodCallExpr call, int depth) {
         if (depth > MAX_MODELED_EXPRESSION_DEPTH) return Optional.empty();
         return lombokBuilderModel.call(call, caller.type.ast, expression -> expressionType(caller, expression, depth + 1));
@@ -1484,6 +1528,28 @@ public final class CallChainAnalyzer {
             if (names.size() == 1) return names.first();
         } catch (RuntimeException | StackOverflowError ignored) { }
         return "";
+    }
+
+    private void serviceOperations(Map<String,Object> document,List<String> roots) {
+        Set<String> emitted = new HashSet<>();
+        for (var node : maps(document.get("nodes"))) emitted.add((String)node.get("id"));
+        Map<String,DataOperationAdapter.Source> sources = new TreeMap<>();
+        List<MyBatisServiceOperations.Site> sites = new ArrayList<>();
+        for (TypeInfo type : types.values()) if (!type.testSource && !type.duplicate && type.anonymous == null) {
+            sources.put(type.name,new DataOperationAdapter.Source(type.name,type.file,type.ast));
+            for (MethodInfo method : type.methods) if (method.id != null && emitted.contains(method.id))
+                for (MethodCallExpr call : calls(method)) {
+                    Optional<ResolvedType> receiver = receiverType(method,call);
+                    if (receiver.isEmpty() || !receiver.get().isReferenceType()) continue;
+                    ResolvedMethodDeclaration declaration;
+                    try { declaration=call.resolve(); }
+                    catch (RuntimeException | StackOverflowError failure) {
+                        declaration=resolveWithAccessorTypes(method,call,0).map(MethodUsage::getDeclaration).orElse(null);
+                    }
+                    if (declaration != null) sites.add(new MyBatisServiceOperations.Site(method.id,method.file,method.ast,call,receiver.get().asReferenceType(),declaration));
+                }
+        }
+        MyBatisServiceOperations.enrich(document,new DataOperationAdapter.Context(root,roots,sources),sites);
     }
 
     /** Last adaptation: never changes the historical solver traversal or metrics. */

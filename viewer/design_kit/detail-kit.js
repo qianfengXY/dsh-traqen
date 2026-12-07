@@ -430,6 +430,6 @@ function renderTopBar(container,o){
   if(o.analyzer){const v=el('span','tq-tb-chip ver');v.append('分析器 ');v.appendChild(el('code',null,o.analyzer));r.appendChild(v);}
   bar.appendChild(r);container.appendChild(bar);return bar;
 }
-window.TraqenKit={version:'1.23.1',LOGO_SVG,setFavicon,renderTopBar,renderTree,renderStats,renderSearch,renderMap,renderMapBar,renderDetail,renderSource,renderSplitter,renderAlert,renderPathCard,renderList,renderFoot,renderCards,edgeFilterState,
+window.TraqenKit={version:'1.23.2',LOGO_SVG,setFavicon,renderTopBar,renderTree,renderStats,renderSearch,renderMap,renderMapBar,renderDetail,renderSource,renderSplitter,renderAlert,renderPathCard,renderList,renderFoot,renderCards,edgeFilterState,
   geometry:{nodeW:152,nodeH:44,colStep:172,laneHeaderH:58,rowPitch:56,firstRowY:58,laneInset:10,stripW:44,dataLaneW:180,curGrow:12,nodeMaxW:220,minColGap:20}};
 })();

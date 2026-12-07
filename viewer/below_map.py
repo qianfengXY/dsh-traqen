@@ -257,6 +257,7 @@ BELOW_MAP_JS = EDGE_PROVENANCE_JS + r'''
       items.push({label:label+' '+records.length+' 条',text:String(text).slice(0,110),onClick:()=>t33AlertDetail(name)});
     }
     TraqenKit.renderAlert(target,{items});target.hidden=!items.length;$('#kit-alert-region').hidden=!items.length;
+    $$('b,a',target).forEach(element=>{const label=document.createElement('span');label.className='t80-nowrap';label.textContent=element.textContent;element.replaceChildren(label);});
     $$('a',target).forEach((a,i)=>a.dataset.t33Alert=items[i].label.startsWith('关联诊断')?'diagnostics':'changes');
   }
   let t33HelpDialog=null;

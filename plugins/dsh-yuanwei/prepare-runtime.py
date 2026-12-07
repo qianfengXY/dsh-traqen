@@ -15,8 +15,22 @@ def prepare(jar=None):
         raise SystemExit('先执行 npm run build（需要含依赖的 JAR）')
     runtime = package / 'runtime'
     runtime.mkdir(exist_ok=True)
+    # Site deployment/history tools are not plugin entry points or runtime dependencies.
+    site_only = {'deployment.py', 'local_server.py', 'feature_build.py', 'progress_page.py'}
+    viewer_runtime = runtime / 'viewer'
+    if runtime.is_symlink() or viewer_runtime.is_symlink():
+        raise SystemExit('Runtime directories must not be symlinks')
+    for name in site_only:
+        stale = viewer_runtime / name
+        if stale.exists() or stale.is_symlink():
+            expected = viewer_runtime.resolve() / name
+            if stale.is_symlink() or stale.resolve() != expected:
+                raise SystemExit('Unexpected stale runtime path')
+            stale.unlink()  # Exact owned filename, resolved and checked above.
     # Copies only product-owned viewer code/assets, never results or corpus data.
     for source in (repo / 'viewer').rglob('*'):
+        if source.name in site_only:
+            continue
         if not source.is_file() or source.is_symlink() or '__pycache__' in source.parts:
             continue
         if source.suffix not in {'.py', '.js', '.css', '.svg'}:
@@ -38,7 +52,7 @@ def prepare(jar=None):
     shutil.copyfile(repo / 'contract/traqen-index.schema.json', runtime / 'contract/traqen-index.schema.json')
     target = runtime / 'traqen-java.jar'
     shutil.copyfile(jar, target)
-    manifest = {'analyzerVersion': '0.11.1', 'jarSha256': hashlib.sha256(target.read_bytes()).hexdigest(), 'viewer': '1.23.1', 'mode': 'plugin-safe; no config values'}
+    manifest = {'analyzerVersion': '0.11.1', 'jarSha256': hashlib.sha256(target.read_bytes()).hexdigest(), 'viewer': '1.23.2', 'mode': 'plugin-safe; no config values'}
     (runtime / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(json.dumps(manifest))
 

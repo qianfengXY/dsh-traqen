@@ -378,7 +378,7 @@ def _material(workspace_root, name):
 
 
 def verify_features(data, index, repo_root, workspace_root):
-    """Legacy fixed-entry contract; plugin callers use verify_generic_features."""
+    """Legacy fixed-entry contract; validation behavior remains unchanged."""
     return _verify_features(data, index, repo_root, workspace_root)
 
 

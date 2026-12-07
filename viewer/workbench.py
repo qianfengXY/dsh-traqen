@@ -84,31 +84,33 @@ def _api_tree(nodes, entry_functions, functions, derived):
         node = nodes[identifier]
         job = node.get('protocol') == 'job'
         path = node.get('path', '')
-        scope = 'jobs' if job else next((prefix for prefix in ('/admin-api', '/app-api')
-                    if path == prefix or path.startswith(prefix + '/')), 'other')
+        segments = [part for part in path.split('/') if part]
+        scope = 'jobs' if job else '/' + segments[0] if path.startswith('/') and segments else 'other'
         label = {'jobs': '定时任务', 'other': '其他'}.get(scope, scope)
         if scope not in groups:
             groups[scope] = {'id': 'api-scope:' + scope, 'type': 'scope', 'label': label, 'children': {}}
         relative = path[len(scope):] if scope.startswith('/') else path
         # The first TWO resource segments, not the first two slash characters.
-        resource = '定时任务' if job else '/' + '/'.join([part for part in relative.split('/') if part][:2])
+        resource_parts = [part for part in relative.split('/') if part][:2]
+        resource = '定时任务' if job else '/' + '/'.join(resource_parts) if resource_parts else '根路径'
+        prefix = (scope if scope.startswith('/') else '') + ('/' + '/'.join(resource_parts) if resource_parts else '')
         children = groups[scope]['children']
         if resource not in children:
             children[resource] = {'id': 'api-resource:' + scope + ':' + resource,
-                                  'type': 'resource', 'label': resource, 'children': []}
+                                  'type': 'resource', 'label': resource, 'pathPrefix': prefix, 'children': []}
         owned = entry_functions[identifier]
         tables = derived['entries'][identifier]['tables']
         children[resource]['children'].append({
             'id': identifier, 'type': 'task' if job else 'entry', 'label': _entry_label(node),
+            'relativeLabel': (_entry_label(node) if job else node.get('httpMethod', '') + ' ' + (path[len(prefix):] or '/')),
             'functions': owned, 'status': _best_state([functions[fid]['status'] for fid in owned]),
             'write': any('write' in table['operations'] for table in tables),
             'read': any('read' in table['operations'] for table in tables), 'children': []})
     result = []
-    for scope in ('/admin-api', '/app-api', 'other', 'jobs'):
-        if scope in groups:
-            group = groups[scope]
-            group['children'] = [value for _, value in sorted(group['children'].items())]
-            result.append(group)
+    for scope in sorted(groups, key=lambda key: (key in ('other', 'jobs'), key)):
+        group = groups[scope]
+        group['children'] = [value for _, value in sorted(group['children'].items())]
+        result.append(group)
     return result
 
 
@@ -353,6 +355,8 @@ def derive_workbench(index, derived, doc_status=None, *, document_titles=None,
         graph_adjacency[edge['from']].append(i)
         if edge['to'] != edge['from']:
             graph_adjacency[edge['to']].append(i)
+    # Reuse existing source-proven handler edges; no new inferred graph relation.
+    global_edges['entryCode'] = [i for i, edge in enumerate(graph_edges) if edge['kind'] == 'handled_by']
     global_modes = {name: {'left': sorted({graph_edges[i]['from'] for i in refs}),
                            'right': sorted({graph_edges[i]['to'] for i in refs}), 'edges': refs}
                     for name, refs in global_edges.items()}

@@ -305,7 +305,7 @@ button.tq-prov{cursor:pointer}button.tq-prov:hover{filter:brightness(.96)}
 .tq-mapbar.short>.tq-mapbar-legend{column-gap:5px}.tq-mapbar.inline.short{column-gap:6px}.tq-mapbar.short>.tq-mapbar-legend .sw{width:10px}.tq-mapbar.short>.tq-mapbar-legend>span,.tq-mapbar.short>.tq-mapbar-legend>label{gap:3px}
 
 /* 1.20.0 unresolved-call badge: amber pill on the node's bottom-right corner, fully opaque even on faded nodes */
-.tq-node .gap{position:absolute;right:-7px;bottom:-8px;min-width:16px;height:16px;padding:0 5px;box-sizing:border-box;border-radius:8px;background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font:600 10px/14px var(--tq-sans);text-align:center;opacity:1;pointer-events:auto}
+.tq-node .gap{position:absolute;right:4px;bottom:3px;min-width:16px;height:16px;padding:0 5px;box-sizing:border-box;border-radius:8px;background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font:600 10px/14px var(--tq-sans);text-align:center;opacity:1;pointer-events:auto}
 .tq-node:not(.current):not(.up):not(.down) .gap{filter:none}
 
 /* 1.22.0 top bar (option A) */
@@ -342,3 +342,11 @@ button.tq-prov{cursor:pointer}button.tq-prov:hover{filter:brightness(.96)}
 .tq-tb-path{display:flex;gap:8px;min-width:0;white-space:nowrap}
 .tq-tb-path b{flex:none;color:var(--tq-ink);font-weight:600}
 .tq-tb-path code{font-family:var(--tq-mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;unicode-bidi:plaintext}
+
+/* 1.23.2 node safe areas: the hand, the up/down dot and the ?N badge sit inside the card and never cover the class / method text or the border */
+.tq-node.up .s,.tq-node.down .s{padding-right:20px}
+.tq-node.has-hand .s{padding-right:22px}
+.tq-node.has-hand.up .s,.tq-node.has-hand.down .s{padding-right:40px}
+.tq-node.current.has-hand .s{padding-right:26px}
+.tq-node.has-gap .m{padding-right:30px}
+.tq-node.current .gap{right:6px;bottom:4px}

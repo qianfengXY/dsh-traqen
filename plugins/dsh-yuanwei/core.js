@@ -5,9 +5,9 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 // Includes analyzer + viewer capabilities; old same-commit graphs remain readable but stale.
-export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1';
+export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1';
 export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql', 'config-values-hidden', 'inferred-framework', 'no-mvc-lifecycle', 'no-jpa-cascade-write', 'static-http-test-links-only'];
 export const PREFIX = '/yuanwei/v1/';
 const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
@@ -84,8 +84,8 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   if (!await exists(jar)) throw new SafeError('缺少分析器，请运行 prepare-runtime.py 后重试（不需要重启 DSH）');
   const index = path.join(dest, 'index.json'), graphPath = path.join(dest, 'view.html');
   const sourceRules = path.join(PACKAGE, 'source-rules.json');
-  const frameworkBasis = 'yudao-framework/yudao-spring-boot-starter-web/src/main/java/cn/iocoder/yudao/framework/web/config/WebProperties.java';
-  const ruleArgs = await exists(path.join(dest, 'snapshot', frameworkBasis)) ? ['--rules', sourceRules] : [];
+  const configuredRules = JSON.parse(await fs.readFile(sourceRules, 'utf8'));
+  const ruleArgs = ['rules','jobRules'].some(key => Array.isArray(configuredRules[key]) && configuredRules[key].length) ? ['--rules', sourceRules] : [];
   const stop=watchStages(path.join(dest,'analyzer-progress.json'),onProgress);
   try {
   if (!experimentalEngine) await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: 180000, signal });

@@ -2,22 +2,20 @@
 from pathlib import PurePosixPath
 
 
-# UI translations are keyed by the actual scanned module, not the current site.
-MODULE_LABELS = {'pay': '支付模块'}
-
-
 def top_bar_metadata(payload):
     """Project the same build facts into the page and version receipt."""
     index = payload.get('index', {})
     source = index.get('source', {})
-    repo = str(source.get('repo') or '').rstrip('/')
+    repo = str(source.get('repo') or '').replace('\\', '/').rstrip('/')
     name = repo.rsplit('/', 1)[-1].removesuffix('.git')
+    supplied = payload.get('topBar')
+    labels = supplied.get('moduleLabels', {}) if isinstance(supplied, dict) else {}
     modules = []
     for root in source.get('scanRoots', []):
-        module = PurePosixPath(root.split('/src/', 1)[0]).name
-        key = module.removeprefix('yudao-module-')
-        label = MODULE_LABELS.get(key, module)
-        if label and label not in modules:
+        root = str(root).replace('\\', '/')
+        module = '' if root.startswith('src/') else PurePosixPath(root.split('/src/', 1)[0]).name
+        label = labels.get(module, module) if isinstance(labels, dict) else module
+        if isinstance(label, str) and label and label not in modules:
             modules.append(label)
     report = payload.get('evidenceCheck')
     counts = report.get('counts') if isinstance(report, dict) else None
@@ -58,8 +56,21 @@ TOP_BAR_JS = r'''
   function kitRenderTopBar(page){
     const active=['doc','material'].includes(page)?'docs':(['graph','docs','diagnostics'].includes(page)?page:'functions');
     document.querySelectorAll('link[rel~="icon"]:not([data-tq])').forEach(link=>link.remove());
-    const bar=TraqenKit.renderTopBar(legacyBar,{...kitTopBarData,
+    const {paths,...project}=kitTopBarData.project||{};
+    const bar=TraqenKit.renderTopBar(legacyBar,{...kitTopBarData,project,
       brand:'按图寻源',tagline:'从业务读起，到源码求证',homeHref:'#functions',tabs:kitTopBarTabs,active});
+    if(paths?.length){
+      const box=document.createElement('details');box.className='t80-project-paths';
+      const summary=document.createElement('summary');summary.textContent='工作区路径';summary.title=paths.map(p=>p.label+'：'+p.value).join('\n');box.append(summary);
+      const panel=document.createElement('div');panel.className='t80-path-panel';
+      for(const p of paths){
+        const row=document.createElement('div'),label=document.createElement('b'),value=document.createElement('code'),copy=document.createElement('button');
+        label.textContent=p.label;value.textContent=p.value;copy.type='button';copy.textContent='复制';copy.setAttribute('aria-label','复制'+p.label);
+        copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(p.value);copy.textContent='已复制';}catch(_){copy.textContent='复制失败，请手动复制';}});
+        row.append(label,value,copy);panel.append(row);
+      }
+      box.append(panel);bar.append(box);
+    }
     const nav=bar.querySelector('nav');nav.id='navigation';
     [...nav.children].forEach((link,i)=>{link.dataset.nav=kitTopBarTabs[i].key;});
     const chip=bar.querySelector('.tq-tb-chip:not(.ver)');
