@@ -112,8 +112,7 @@ public final class OverloadIndependentMapperAccess {
         if (owner.startsWith(MYBATIS_PLUS_PREFIX)) return true;
         TypeDeclaration<?> source = sourceTypes.get(owner);
         return source instanceof ClassOrInterfaceDeclaration sourceInterface && sourceInterface.isInterface()
-                && sourceInterface.getNameAsString().equals("BaseMapperX")
-                && declaration.getName().equals("BaseMapperX")
+                && !sourceInterface.getTypeParameters().isEmpty()
                 && declaration.toAst().filter(TypeDeclaration.class::isInstance).isPresent()
                 && hierarchy.reachesBaseMapper(owner, new HashSet<>());
     }

@@ -48,12 +48,18 @@ DIAGNOSTIC_EXPLANATIONS_JS = r'''
     const origin=edge.origin==='derived'?'代码解析':edge.origin==='inferred'?'规则推断':edge.origin==='declared_rule'?'显式规则声明':'索引未记录来源';
     return '<li>'+escape(verbs[edge.kind]||'关系：')+nodeLink(other)+' <span class="small muted">确定 · '+escape(origin)+(edge.resolution?' · '+escape(edge.resolution):'')+'</span> '+(refs.length?refs.map(ev=>evidenceButton(ev,'关系源码')).join(' '):'<span class="small muted">源码位置未记录</span>')+'</li>';
   }
+  function t84DiagnosticRows(ids){
+    const groups=new Map();
+    for(const i of ids){const d=diagnostics[i];if(!d)continue;const e=d.evidence,key=e?.file&&Number.isInteger(e.startLine)?JSON.stringify([e.file,d.code,e.startLine]):'unknown:'+i;
+      if(!groups.has(key))groups.set(key,{i,indices:[]});groups.get(key).indices.push(i);}
+    return [...groups.values()].map(({i,indices})=>({i,indices,d:indices.length>1?{...diagnostics[i],_sameLocation:indices.map(j=>diagnostics[j])}:diagnostics[i]}));
+  }
   function t59DiagnosticHTML(d,related=[]){
     const ids=t59DiagnosticOwners(d,related),confirmed=t59ConfirmedRelations(ids),ev=d?.evidence;
     const text=ev?.file&&typeof sources[ev.file]==='string'?sources[ev.file].split('\n'):[];
     const start=ev?.startLine,end=ev?.endLine||start,valid=Number.isInteger(start)&&start>0&&end>=start&&start<=text.length;
     const code=valid?text.slice(start-1,Math.min(end,start+7,text.length)).map((line,i)=>(start+i)+'  '+line).join('\n'):'';
-    const raw=[d?.message,d?.reason].filter(Boolean).join(' · ');
+    const raw=(d?._sameLocation||[d]).map((item,i)=>[d?._sameLocation?'记录 '+(i+1):'',item?.message,item?.reason,item?.expression].filter(Boolean).join(' · ')).join('\n\n');
     return '<div class="diagnostic-message t59-diagnostic-explanation">'+escape(t59DiagnosticExplanation(d,related))+'</div>'+
       '<div class="small muted t59-diagnostic-code"><code>'+escape(d?.code||'UNKNOWN')+'</code>'+(d?.code==='CALL_UNRESOLVED'?' · '+escape(t47CategoryLabel(d)):d?.code==='PARAM_TYPE_UNRESOLVED'?' · 类型来源未知':'')+'</div>'+
       (d?.expression?'<pre class="diagnostic-expression" title="'+escape(d.expression)+'">'+escape(d.expression)+'</pre>':'')+

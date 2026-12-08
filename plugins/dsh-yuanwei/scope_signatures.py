@@ -17,10 +17,11 @@ def mapper_sql_signatures(repo, commit):
     Nonstandard resource locations and runtime/dynamic SQL resolution are not claimed.
     The return value contains namespace + digest only, never SQL text/literal values.
     """
-    from snapshot import repository_options, git_environment
+    from snapshot import repository_options, repository_context, git_environment
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Pinned SQL revision required')
-    command = ['git', *repository_options(repo), '-C', str(repo)]
+    git_root, project_prefix = repository_context(repo)
+    command = ['git', *repository_options(git_root), '-C', str(git_root)]
     env = git_environment()
     listing = subprocess.run([*command, 'ls-tree', '-r', '-z', commit], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30).stdout
@@ -32,6 +33,7 @@ def mapper_sql_signatures(repo, commit):
             continue
         header, raw_name = row.split(b'\t', 1)
         name = raw_name.decode('utf8')
+        if project_prefix and not name.startswith(project_prefix): continue
         mode, kind, blob = header.decode().split()
         if not re.fullmatch(r'(?:[^/]+/)*src/main/resources/(?:.+/)?(?:[^/]*Mapper\.xml|(?:mapper|mappers)/.+\.xml)', name):
             continue
@@ -85,18 +87,20 @@ def referenced_config_signatures(repo, commit, index):
     Covers ordinary properties and indentation-based scalar YAML mappings; profile,
     environment and dynamic/list YAML resolution are explicitly not runtime claims.
     """
-    from snapshot import repository_options, git_environment
+    from snapshot import repository_options, repository_context, git_environment
     if not re.fullmatch(r'[0-9a-f]{40}', commit): raise ValueError('Pinned config revision required')
     keys = {str(n.get('key') or n.get('name') or '') for n in index.get('nodes', []) if n.get('kind') == 'config'}
     keys = {k for k in keys if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,255}', k)}
     if not keys: return {}
     if len(keys)>512: raise ValueError('Referenced configuration key limit')
-    command=['git',*repository_options(repo),'-C',str(repo)]
+    git_root, project_prefix = repository_context(repo)
+    command=['git',*repository_options(git_root),'-C',str(git_root)]
     listing=subprocess.run([*command,'ls-tree','-r','-z',commit],env=git_environment(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True,timeout=30).stdout
     found=set()
     for row in listing.split(b'\0'):
         if not row: continue
         header, raw_name=row.split(b'\t',1); name=raw_name.decode(); mode,kind,_blob=header.decode().split()
+        if project_prefix and not name.startswith(project_prefix): continue
         if not re.fullmatch(r'(?:[^/]+/)*src/main/resources/(?:[^/]+/)*[^/]+\.(?:properties|yml|yaml)',name): continue
         if mode not in ('100644','100755') or kind!='blob': raise ValueError('Ordinary config metadata source required')
         yaml=name.endswith(('.yaml','.yml'))

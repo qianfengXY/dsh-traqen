@@ -156,17 +156,23 @@ class OverloadIndependentMapperAccessTest {
                 source.resolve("update", 1).orElseThrow().candidateMethods());
     }
 
-    @Test void customIntermediateMatchingDeclarationRejectsEvenWithKnownLibraryCandidates() throws Exception {
+    @Test void anySourceGenericMapperExtensionIsProvenWithoutSpecialNaming() throws Exception {
         Fixture source = fixture("int update(T entity);", "public interface M extends demo.Bridge<Entity> {}", Map.of(
                 "demo.Bridge", "package demo; public interface Bridge<T> extends " + BASE + "<T> { int update(T value); }"));
-        assertTrue(source.resolve("update", 1).isEmpty());
+        assertEquals(List.of(BASE + "#update(T)", "demo.Bridge#update(T)"), source.resolve("update", 1).orElseThrow().candidateMethods());
     }
 
-    @Test void allowedBaseMapperXOverrideCannotHideAForbiddenIntermediateDeclaration() throws Exception {
+    @Test void allSourceGenericIntermediateDeclarationsRemainInTheProof() throws Exception {
         Fixture source = fixture("int update(T entity);", "public interface M extends framework.BaseMapperX<Entity> {}", Map.of(
                 BASE_X, "package framework; public interface BaseMapperX<T> extends demo.Bridge<T> { int update(T value); }",
                 "demo.Bridge", "package demo; public interface Bridge<T> extends " + BASE + "<T> { int update(T value); }"));
-        assertTrue(source.resolve("update", 1).isEmpty(), "getAllMethods would hide the forbidden Bridge override");
+        assertEquals(3, source.resolve("update", 1).orElseThrow().candidateMethods().size(), "getAllMethods must not suppress any generic source declaration");
+    }
+
+    @Test void nonGenericProjectIntermediateStillCannotImpersonateLibraryContracts() throws Exception {
+        Fixture source = fixture("int update(T entity);", "public interface M extends demo.Bridge {}", Map.of(
+                "demo.Bridge", "package demo; public interface Bridge extends " + BASE + "<Entity> { int update(Entity value); }"));
+        assertTrue(source.resolve("update", 1).isEmpty());
     }
 
     @Test void unknownAncestorFailsClosedEvenBesideCompleteBaseMapperBranch() throws Exception {

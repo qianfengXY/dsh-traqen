@@ -190,7 +190,7 @@ public final class CallChainAnalyzer {
         }
         solver = new CombinedTypeSolver();
         solver.add(new ReflectionTypeSolver(true)); // JDK only; never the analyzer's own application classpath.
-        ParserConfiguration config = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)
+        ParserConfiguration config = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
                 .setCharacterEncoding(StandardCharsets.UTF_8).setSymbolResolver(new JavaSymbolSolver(solver));
         for (String dir : sourceRoots) solver.add(new JavaParserTypeSolver(root.resolve(dir), config));
         for (Path jar : new TreeSet<>(jars)) solver.add(new JarTypeSolver(jar.toString()));
@@ -207,7 +207,7 @@ public final class CallChainAnalyzer {
                 ProgressEvents.parsed(file,null);
                 for (Problem problem : result.getProblems()) {
                     int line = problem.getLocation().flatMap(t -> t.getBegin().getRange()).map(r -> r.begin.line).orElse(1);
-                    diagnostic("JAVA_PARSE_ERROR", "Java source could not be parsed.", object("file", relative(file), "startLine", line, "endLine", line));
+                    diagnostic("JAVA_PARSE_ERROR", "Java 源码无法解析，未提取该文件。", object("file", relative(file), "startLine", line, "endLine", line));
                 }
                 continue;
             }
@@ -319,7 +319,7 @@ public final class CallChainAnalyzer {
         SortedMap<String, Map<String, Object>> frozenEdges = new TreeMap<>();
         for (Map<String, Object> edge : maps(production.document().get("edges")))
             frozenEdges.put(edgeKey(edge), new LinkedHashMap<>(edge));
-        ParserConfiguration config = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)
+        ParserConfiguration config = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
                 .setCharacterEncoding(StandardCharsets.UTF_8).setSymbolResolver(new JavaSymbolSolver(solver));
         JavaParser parser = new JavaParser(config);
         long parseStart = PhaseTimings.now();
@@ -330,7 +330,7 @@ public final class CallChainAnalyzer {
                 ProgressEvents.parsed(file,null);
                 for (Problem problem : result.getProblems()) {
                     int line = problem.getLocation().flatMap(t -> t.getBegin().getRange()).map(r -> r.begin.line).orElse(1);
-                    diagnostic("JAVA_PARSE_ERROR", "Java source could not be parsed.", object("file", relative(file), "startLine", line, "endLine", line));
+                    diagnostic("JAVA_PARSE_ERROR", "Java 源码无法解析，未提取该文件。", object("file", relative(file), "startLine", line, "endLine", line));
                 }
                 continue;
             }
@@ -694,7 +694,8 @@ public final class CallChainAnalyzer {
         if (receiver.isPresent() && receiver.get().isReferenceType()) {
             String receiverName = receiver.get().asReferenceType().getQualifiedName();
             TypeInfo receiverSource = types.get(receiverName);
-            if (receiverSource != null && receiverSource.isInterface() && isMapperBase(declaring)) {
+            if (receiverSource != null && receiverSource.isInterface() && isMapperBase(declaring)
+                    && (!operation(resolved.getName()).equals("unknown") || MAPPER_CONTRACTS.contains(declaring))) {
                 Optional<MapperInfo> mapper = mapper(receiverSource);
                 if (mapper.isPresent()) access(caller, mapper.get(), operation(resolved.getName()), "certain", evidence(caller.file, call));
             }
@@ -1377,9 +1378,9 @@ public final class CallChainAnalyzer {
     private boolean isMapperBase(String name) {
         if (name.startsWith("com.baomidou.mybatisplus.")) return true;
         TypeInfo source = types.get(name);
-        if (source == null || !source.ast.getNameAsString().equals("BaseMapperX") || source.duplicate) return false;
-        try { return source.resolve().getAllAncestors().stream().anyMatch(t -> t.getQualifiedName().equals(BASE_MAPPER)); }
-        catch (RuntimeException | StackOverflowError failure) { return false; }
+        if (source == null || source.duplicate || !(source.ast instanceof ClassOrInterfaceDeclaration declaration)
+                || !declaration.isInterface() || declaration.getTypeParameters().isEmpty()) return false;
+        return sourceExtendsMapper(source, new HashSet<>());
     }
     private Optional<MapperInfo> mapper(TypeInfo type) {
         return mapperCache.computeIfAbsent(type.name, ignored -> resolveMapper(type));
@@ -1427,9 +1428,8 @@ public final class CallChainAnalyzer {
             return Optional.empty();
         }
     }
-    private static boolean directlyNamesMapper(TypeInfo type) {
-        if (!(type.ast instanceof ClassOrInterfaceDeclaration declaration)) return false;
-        return declaration.getExtendedTypes().stream().anyMatch(t -> t.getNameAsString().equals("BaseMapperX") || t.getNameAsString().equals("BaseMapper"));
+    private boolean directlyNamesMapper(TypeInfo type) {
+        return sourceExtendsMapper(type, new HashSet<>());
     }
     private void mapperDiagnostic(TypeInfo mapper, String code, String message, Map<String, Object> evidence) {
         if (mapperDiagnosed.add(mapper.name + "\u0000" + code)) diagnostic(code, message, evidence);
@@ -2109,7 +2109,7 @@ public final class CallChainAnalyzer {
                 || expression instanceof FieldAccessExpr access && access.getScope().isThisExpr() && access.getNameAsString().equals(field);
     }
 
-    private static final String SOURCE_BASE_MAPPER_X = "cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX";
+    private static final Set<String> MAPPER_CONTRACTS = Set.of(BASE_MAPPER, "com.github.yulichang.base.MPJBaseMapper");
     private String sourceTypeName(TypeInfo owner, String simple) {
         if (types.containsKey(simple) || simple.contains(".")) return simple;
         CompilationUnit unit = owner.ast.findCompilationUnit().orElseThrow();
@@ -2125,28 +2125,55 @@ public final class CallChainAnalyzer {
                 }).toList();
         return stars.size() == 1 ? stars.get(0) : "";
     }
+    private boolean sourceExtendsMapper(TypeInfo source, Set<String> active) {
+        if (source == null || source.duplicate || !active.add(source.name)
+                || !(source.ast instanceof ClassOrInterfaceDeclaration declaration) || !declaration.isInterface()) return false;
+        try {
+            for (var parent : declaration.getExtendedTypes()) {
+                String name = sourceTypeName(source, parent.getNameWithScope());
+                if (MAPPER_CONTRACTS.contains(name) || sourceExtendsMapper(types.get(name), active)) return true;
+            }
+            return false;
+        } finally { active.remove(source.name); }
+    }
     private boolean siteFrameworkOwner(String owner) {
-        if (isMapperBase(owner)) return true;
-        TypeInfo base = types.get(owner);
-        if (!SOURCE_BASE_MAPPER_X.equals(owner) || base == null || base.duplicate
-                || !(base.ast instanceof ClassOrInterfaceDeclaration declaration)) return false;
-        return declaration.getExtendedTypes().stream().anyMatch(t ->
-                Set.of(BASE_MAPPER, "com.github.yulichang.base.MPJBaseMapper").contains(sourceTypeName(base, t.getNameWithScope())));
+        return isMapperBase(owner);
     }
     private String siteEntity(TypeInfo type) {
         String resolved = mapperEntity(type);
         if (!resolved.isEmpty()) return resolved;
-        if (!(type.ast instanceof ClassOrInterfaceDeclaration declaration) || !declaration.isInterface()) return "";
         SortedSet<String> entities = new TreeSet<>();
-        for (var parent : declaration.getExtendedTypes()) {
-            String owner = sourceTypeName(type, parent.getNameWithScope());
-            if (!siteFrameworkOwner(owner) || parent.getTypeArguments().isEmpty() || parent.getTypeArguments().get().size() != 1) continue;
-            Type argument = parent.getTypeArguments().get().get(0);
-            if (!argument.isClassOrInterfaceType() || argument.asClassOrInterfaceType().getTypeArguments().isPresent()) continue;
-            String name = sourceTypeName(type, argument.asClassOrInterfaceType().getNameWithScope());
-            if (types.containsKey(name)) entities.add(name);
-        }
+        sourceMapperEntities(type, Map.of(), entities, new HashSet<>());
         return entities.size() == 1 ? entities.first() : "";
+    }
+    /** Substitute every generic slot through source-declared ancestry; never assume entity is
+     * the first parameter of a custom interface (e.g. Extension<VO, Entity>). */
+    private void sourceMapperEntities(TypeInfo source, Map<String,String> bindings,
+                                      Set<String> entities, Set<String> active) {
+        if (source == null || source.duplicate || !active.add(source.name)
+                || !(source.ast instanceof ClassOrInterfaceDeclaration declaration) || !declaration.isInterface()) return;
+        try {
+            for (var parent : declaration.getExtendedTypes()) {
+                String owner = sourceTypeName(source, parent.getNameWithScope());
+                List<Type> arguments = parent.getTypeArguments().map(ArrayList::new).orElseGet(ArrayList::new);
+                List<String> values = arguments.stream().map(argument -> {
+                    if (!argument.isClassOrInterfaceType() || argument.asClassOrInterfaceType().getTypeArguments().isPresent()) return "";
+                    String simple = argument.asClassOrInterfaceType().getNameWithScope();
+                    return bindings.getOrDefault(simple, sourceTypeName(source, simple));
+                }).toList();
+                if (MAPPER_CONTRACTS.contains(owner)) {
+                    if (values.size() == 1 && types.containsKey(values.get(0)) && !types.get(values.get(0)).duplicate)
+                        entities.add(values.get(0));
+                    continue;
+                }
+                TypeInfo next = types.get(owner);
+                if (next == null || !(next.ast instanceof ClassOrInterfaceDeclaration nextDeclaration)
+                        || nextDeclaration.getTypeParameters().size() != values.size()) continue;
+                Map<String,String> substitutions = new HashMap<>();
+                for (int i = 0; i < values.size(); i++) substitutions.put(nextDeclaration.getTypeParameter(i).getNameAsString(), values.get(i));
+                sourceMapperEntities(next, substitutions, entities, active);
+            }
+        } finally { active.remove(source.name); }
     }
     private Optional<MapperInfo> siteMapper(TypeInfo type) {
         Optional<MapperInfo> previous = mapper(type);

@@ -32,7 +32,7 @@ final class FileFacts {
         JsonNode names=JSON.readTree(Files.readString(input));
         if(!names.isArray())throw new IOException("Files must be an array");
         SortedMap<String,Object> result=new TreeMap<>();
-        JavaParser parser=new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17));
+        JavaParser parser=new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21));
         for(JsonNode name:names) {
             if(!name.isTextual()||!name.asText().matches("(?:[^/]+/)*src/(?:main|test)/java/.+\\.java")||name.asText().contains("\\"))throw new IOException("Unauthorized Java filename");
             Path relative=Path.of(name.asText());

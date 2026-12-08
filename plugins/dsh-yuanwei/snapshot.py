@@ -15,8 +15,26 @@ GIT_OPTIONS = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnul
 
 
 def repository_options(repo):
-    # Explicit per-command trust, never a global safe.directory or wildcard.
-    return [*GIT_OPTIONS, '-c', 'safe.directory=' + Path(repo).resolve().as_posix()]
+    # Explicit per-command trust of the actual Git root, never a global wildcard.
+    selected = Path(repo).resolve()
+    trusted = selected
+    for parent in (selected, *selected.parents):
+        marker = parent / '.git'
+        if marker.is_symlink():
+            raise ValueError('Git metadata links unsupported')
+        if marker.exists():
+            trusted = parent
+            break
+    return [*GIT_OPTIONS, '-c', 'safe.directory=' + trusted.as_posix()]
+
+
+def repository_context(project):
+    project = Path(project).resolve(strict=True)
+    result = subprocess.run(['git', *repository_options(project), '-C', str(project), 'rev-parse', '--show-toplevel'],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_environment(), check=True, timeout=30)
+    root = Path(result.stdout.decode('utf8').rstrip('\r\n')).resolve(strict=True)
+    relative = project.relative_to(root).as_posix()
+    return root, '' if relative == '.' else relative + '/'
 
 
 def git_environment():
@@ -42,7 +60,7 @@ def archive_parts(name, windows=None):
     return parts
 
 
-def extract(command, env, commit, patterns, out, *, windows=None):
+def extract(command, env, commit, patterns, out, *, windows=None, project_prefix=''):
     windows = os.name == 'nt' if windows is None else windows
     process = subprocess.Popen([*command, 'archive', '--format=tar', commit, '--', *patterns],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
@@ -58,8 +76,8 @@ def extract(command, env, commit, patterns, out, *, windows=None):
                     raise ValueError('unsafe archive path')
                 if not member.isfile() or '.git' in parts:
                     continue
-                if not JAVA.search(member.name):
-                    raise ValueError('non-Java archive member')
+                if not JAVA.search(member.name) or (project_prefix and not member.name.startswith(project_prefix)):
+                    raise ValueError('non-project Java archive member')
                 total += member.size
                 if total > 1024 * 1024 * 1024:
                     raise ValueError('snapshot size limit')
@@ -84,7 +102,8 @@ def extract(command, env, commit, patterns, out, *, windows=None):
 def snapshot(repo, commit, out):
     if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
         raise ValueError('invalid commit')
-    repo = Path(repo).resolve(strict=True)
+    project = Path(repo).resolve(strict=True)
+    repo, project_prefix = repository_context(project)
     env = git_environment()
     source = ['git', *repository_options(repo), '-C', str(repo)]
     # Read names only before export; metadata commands never invoke checkout filters.
@@ -104,7 +123,7 @@ def snapshot(repo, commit, out):
     kinds = set()
     for name in listing.decode('utf8', errors='strict').split('\0'):
         match = JAVA.search(name)
-        if match and '.git' not in PurePosixPath(name).parts:
+        if match and '.git' not in PurePosixPath(name).parts and (not project_prefix or name.startswith(project_prefix)):
             kinds.add(match.group(1))
     if not kinds:
         raise ValueError('no standard Java sources')
@@ -115,7 +134,7 @@ def snapshot(repo, commit, out):
         raise ValueError('alternate object stores unsupported in plugin v1')
     out = Path(out).resolve()
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
-    patterns = [f':(glob)**/src/{kind}/java/**/*.java' for kind in sorted(kinds)]
+    patterns = [f':(glob){project_prefix}**/src/{kind}/java/**/*.java' for kind in sorted(kinds)]
     # archive can execute filter.* from the source repo! Use a fresh, plugin-owned
     # bare context and borrow only its object store, never its config or attributes.
     with tempfile.TemporaryDirectory(prefix='.archive-git-', dir=out.parent) as temporary:
@@ -129,7 +148,7 @@ def snapshot(repo, commit, out):
         (trusted / 'info' / 'attributes').write_text('* -filter -export-subst -export-ignore -ident -text -eol -working-tree-encoding\n')
         archive_env = {**env, 'GIT_OBJECT_DIRECTORY': str(objects), 'GIT_ALTERNATE_OBJECT_DIRECTORIES': ''}
         try:
-            extract(command, archive_env, commit, patterns, out)
+            extract(command, archive_env, commit, patterns, out, project_prefix=project_prefix)
         finally:
             # Verify the exact plugin-owned target before TemporaryDirectory cleanup.
             if trusted.resolve(strict=True) != trusted or trusted.parent != out.parent.resolve():
@@ -144,7 +163,10 @@ def snapshot(repo, commit, out):
     fd, temporary = tempfile.mkstemp(prefix='.snapshot-source-', dir=out.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump({'version': 1, 'root': str(repo), 'commit': commit}, stream)
+            proof = {'version': 1, 'root': str(project), 'commit': commit}
+            if project_prefix:
+                proof.update(gitRoot=str(repo), projectSubdir=project_prefix.rstrip('/'))
+            json.dump(proof, stream)
         os.replace(temporary, out.parent / 'snapshot-source.json')
     finally:
         if os.path.lexists(temporary):

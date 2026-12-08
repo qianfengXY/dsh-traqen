@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 export const VERSION = '0.1.1';
 // Includes analyzer + viewer capabilities; old same-commit graphs remain readable but stale.
-export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1';
+export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1-project-scope-mp-mapper-java21-v1';
 export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql', 'config-values-hidden', 'inferred-framework', 'no-mvc-lifecycle', 'no-jpa-cascade-write', 'static-http-test-links-only'];
 export const PREFIX = '/yuanwei/v1/';
 const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,25 +38,63 @@ export async function run(command, args, options = {}) {
     child.on('close', code => { cleanup(); if (failure) { kill('SIGKILL'); reject(new SafeError(failure)); } else if (code !== 0) reject(new SafeError(isGit?`git 执行失败 (${code})：${gitErrorLine(Buffer.concat(stderr).toString('utf8'))}`:`${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`)); else resolve(Buffer.concat(chunks)); });
   });
 }
-export async function git(root, ...args) { return (await run('git', [...gitReadOptions(root), '-C', root, ...args], { timeout: 15000, limit: 65536 })).toString().trim(); }
+// Resolve only .git markers, never repository configuration or build-file contents.
+// Per-command safe.directory must trust the actual repository, not just a selected module.
+export async function repositoryRoot(input) {
+  const selected = await fs.realpath(input); let current = selected;
+  for (let depth = 0; depth < 128; depth++) {
+    try { const marker = await fs.lstat(path.join(current, '.git')); if (marker.isSymbolicLink()) throw new SafeError('Git 元数据不能是符号链接'); return current; }
+    catch (error) { if (error instanceof SafeError) throw error; if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error; }
+    const parent = path.dirname(current); if (parent === current) break; current = parent;
+  }
+  return selected; // Preserve Git's sanitized first-line error for a non-repository.
+}
+export async function git(root, ...args) { const repository = await repositoryRoot(root); return (await run('git', [...gitReadOptions(repository), '-C', root, ...args], { timeout: 15000, limit: 65536 })).toString().trim(); }
 let pythonSpec;
 export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;return run(spec.command,[...spec.args,...args],options);}
 const exists = async p => { try { await fs.access(p); return true; } catch { return false; } };
+const BUILD_FILES = new Set(['pom.xml','build.gradle','build.gradle.kts','settings.gradle','settings.gradle.kts']);
+const STANDARD_JAVA = /(^|\/)src\/(main|test)\/java\/.+\.java$/;
+export async function committedProjectFiles(root, commit) {
+  if (!SHA.test(commit)) throw new SafeError('仅支持完整的 Git SHA-1 提交');
+  const gitRoot = await fs.realpath(await git(root,'rev-parse','--show-toplevel'));
+  const relative = path.relative(gitRoot,root);
+  if (relative === '..' || relative.startsWith('..'+path.sep) || path.isAbsolute(relative)) throw new SafeError('工程必须位于所选 Git 仓库内');
+  const projectSubdir = relative.split(path.sep).join('/'), prefix = projectSubdir ? projectSubdir+'/' : '';
+  const bytes = await run('git',[...gitReadOptions(gitRoot),'-C',gitRoot,'ls-tree','-r','-z','--full-tree',commit],{timeout:30000,limit:16*1024*1024});
+  const names=bytes.toString('utf8').split('\0').flatMap(record=>{const split=record.indexOf('\t');if(split<0 || !/^100(?:644|755) blob [a-f0-9]{40}$/.test(record.slice(0,split)))return [];const name=record.slice(split+1);return name && (!prefix || name.startsWith(prefix))?[name]:[];});
+  return {gitRoot,projectSubdir,names};
+}
+export function analyzerBudget(javaFiles) {
+  const count = Number.isSafeInteger(javaFiles) && javaFiles >= 0 ? javaFiles : 0;
+  return {javaFiles:count,timeoutMs:Math.min(1_800_000,Math.max(180_000,60_000+count*1_000))};
+}
 export async function validateRoot(input) {
   if (typeof input !== 'string' || !path.isAbsolute(input)) throw new SafeError('请选择绝对路径的工程文件夹');
-  const root = await fs.realpath(input).catch(() => { throw new SafeError('工程文件夹不存在'); });
+  let root = await fs.realpath(input).catch(() => { throw new SafeError('工程文件夹不存在'); });
   if (!(await fs.stat(root)).isDirectory()) throw new SafeError('请选择文件夹');
-  const top = await git(root, 'rev-parse', '--show-toplevel');
-  if (!samePath(await fs.realpath(top),root)) throw new SafeError('请选择 Git 仓库根目录（支持多模块）');
-  if (!(await Promise.all(['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'].map(f => exists(path.join(root, f))))).some(Boolean)) throw new SafeError('此工作区不是 Java 工程根；请选择含 Maven / Gradle 构建文件的工程文件夹');
-  const files = await run('git', [...gitReadOptions(root), '-C', root, 'ls-files', '-z', '*.java'], { timeout: 15000 });
-  if (!files.toString().split('\0').some(f => /(^|\/)src\/(main|test)\/java\/.+\.java$/.test(f))) throw new SafeError('未找到已提交的 src/main/java 或 src/test/java 源码');
-  const head = await git(root, 'rev-parse', '--verify', 'HEAD^{commit}');
+  const gitRoot = await fs.realpath(await git(root,'rev-parse','--show-toplevel'));
+  const head = await git(root,'rev-parse','--verify','HEAD^{commit}');
   if (!SHA.test(head)) throw new SafeError('第一版仅支持 SHA-1 Git 仓库和已有提交');
-  const gitdir = await fs.realpath(await git(root, 'rev-parse', '--absolute-git-dir'));
-  const commonRaw = await git(root, 'rev-parse', '--git-common-dir');
-  const common = await fs.realpath(path.resolve(root, commonRaw));
-  return { root, head, gitdir, common };
+  const all = await committedProjectFiles(gitRoot,head);
+  const hasBuild = prefix => all.names.some(name => name.startsWith(prefix) && BUILD_FILES.has(name.slice(prefix.length)));
+  let projectSubdir = path.relative(gitRoot,root).split(path.sep).join('/');
+  if (projectSubdir === '..' || projectSubdir.startsWith('../') || path.isAbsolute(projectSubdir)) throw new SafeError('工程必须位于 Git 仓库内');
+  if (!hasBuild(projectSubdir ? projectSubdir+'/' : '')) {
+    if (projectSubdir) throw new SafeError('请选择含已提交 Maven / Gradle 构建文件的工程文件夹');
+    let candidates = [...new Set(all.names.filter(name=>BUILD_FILES.has(path.posix.basename(name))).map(name=>path.posix.dirname(name)).filter(name=>name!=='.' && !name.split('/').some(p=>['target','build','node_modules','.git'].includes(p))))];
+    candidates = candidates.filter(name=>all.names.some(file=>file.startsWith(name+'/') && STANDARD_JAVA.test(file)));
+    if (!candidates.length) throw new SafeError('此仓库未找到已提交的 Java 工程根（Maven / Gradle）');
+    const depth = Math.min(...candidates.map(name=>name.split('/').length)); candidates=candidates.filter(name=>name.split('/').length===depth).sort();
+    if (candidates.length !== 1) { const error=new SafeError('仓库包含多个 Java 工程根，请明确选择：'+candidates.join('、')); error.projectCandidates=candidates.slice(0,64).map(name=>({label:name,root:path.join(gitRoot,...name.split('/'))})); throw error; }
+    projectSubdir=candidates[0];const expected=path.join(gitRoot,...projectSubdir.split('/'));root=await fs.realpath(expected);
+    if (!samePath(root,expected)) throw new SafeError('自动发现的 Java 工程目录不能经过符号链接');
+  }
+  const prefix=projectSubdir?projectSubdir+'/':'';
+  if (!all.names.some(name=>(!prefix || name.startsWith(prefix)) && STANDARD_JAVA.test(name))) throw new SafeError('未找到已提交的 src/main/java 或 src/test/java 源码');
+  const gitdir=await fs.realpath(await git(gitRoot,'rev-parse','--absolute-git-dir'));
+  const commonRaw=await git(gitRoot,'rev-parse','--git-common-dir'),common=await fs.realpath(path.resolve(gitRoot,commonRaw));
+  return {root,gitRoot,projectSubdir,head,gitdir,common};
 }
 export function workspaceKey(id) { return createHash('sha256').update(id).digest('hex').slice(0, 24); }
 export function routeParts(url) {
@@ -80,6 +118,7 @@ export { WorkspaceEngine } from './analysis-engine.js';
 export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{}, previousBuildId, experimentalEngine = false }) {
   const startedAt = Date.now();
   ensurePrivateDirectory(cache);
+  const source = await committedProjectFiles(root,commit), budget = analyzerBudget(source.names.filter(name=>STANDARD_JAVA.test(name)).length);
   const buildId = `build-${randomUUID()}`, dest = path.join(cache, buildId); await fs.mkdir(dest, { mode: 0o700 });
   const javaSpec=javaNames(process.env.JAVA_HOME);
   const localJava = path.resolve(PACKAGE, '../../.toolchain/jdk/Contents/Home/bin',javaSpec.fallback);
@@ -93,11 +132,15 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   const ruleArgs = ['rules','jobRules'].some(key => Array.isArray(configuredRules[key]) && configuredRules[key].length) ? ['--rules', sourceRules] : [];
   const stop=watchStages(path.join(dest,'analyzer-progress.json'),onProgress);
   try {
-  if (!experimentalEngine) await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: 180000, signal });
+  if (!experimentalEngine) {
+    const javaStarted=Date.now();
+    try { await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: budget.timeoutMs, signal }); }
+    catch(error){if(error instanceof SafeError && error.message==='分析超时')throw new SafeError(`Java 分析超时：${budget.javaFiles} 个已提交 Java 源文件，已用 ${Math.ceil((Date.now()-javaStarted)/1000)} 秒，本次上限 ${budget.timeoutMs/1000} 秒；上次成功结果保持不变`);throw error;}
+  }
   const details = JSON.parse((await runPython([path.join(PACKAGE, 'product_incremental.py'), experimentalEngine ? 'experimental' : 'facts',
-    '--repo', root, '--commit', commit, '--directory', dest, '--cache', path.resolve(cache), '--java', java, ...(previousBuildId?['--previous-build',previousBuildId]:[])], { timeout: 600000, signal })).toString());
+    '--repo', root, '--commit', commit, '--directory', dest, '--cache', path.resolve(cache), '--java', java, ...(previousBuildId?['--previous-build',previousBuildId]:[])], { timeout: Math.min(3_600_000,Math.max(600000,budget.timeoutMs*3)), signal })).toString());
   if(details.incremental)onProgress({incremental:details.incremental});
-  const computation = { ...(details.computation ?? { path: 'full', engineMode: 'full', reason: 'default-full-computation' }), elapsedMs: Date.now() - startedAt };
+  const computation = { ...(details.computation ?? { path: 'full', engineMode: 'full', reason: 'default-full-computation' }), elapsedMs: Date.now() - startedAt, javaFiles:budget.javaFiles, javaTimeoutMs:budget.timeoutMs, gitRoot:source.gitRoot, projectSubdir:source.projectSubdir };
   await fs.writeFile(path.join(dest, 'computation.json'), JSON.stringify(computation));
   const data = JSON.parse(await fs.readFile(index, 'utf8'));
   if (!data.nodes?.length) throw new SafeError('没有可显示的方法、表或测试；未用空图冒充分析成功');

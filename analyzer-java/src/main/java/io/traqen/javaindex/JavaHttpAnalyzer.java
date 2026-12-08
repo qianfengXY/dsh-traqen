@@ -20,7 +20,7 @@ public final class JavaHttpAnalyzer {
     private static final Set<String> MAPPINGS = Set.of("RequestMapping", "GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping");
     private static final Set<String> VERBS = Set.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE");
     private final JavaParser parser = new JavaParser(new ParserConfiguration()
-            .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17).setCharacterEncoding(StandardCharsets.UTF_8));
+            .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21).setCharacterEncoding(StandardCharsets.UTF_8));
     private final SortedMap<String, Map<String, Object>> symbols = new TreeMap<>();
     private final Set<String> ambiguousSymbols = new HashSet<>();
     private final SortedMap<String, Entry> entries = new TreeMap<>();

@@ -20,9 +20,12 @@ def java_run(java, arguments, cache):
     home, temporary = cache / 'jvm-home', cache / 'jvm-tmp'
     home.mkdir(exist_ok=True); temporary.mkdir(exist_ok=True)
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in os.environ}
+    source = Path(arguments[arguments.index('--repo-root')+1]) if '--repo-root' in arguments else None
+    count = sum(1 for file in source.rglob('*.java') if not file.is_symlink() and JAVA.fullmatch(file.relative_to(source).as_posix())) if source else 0
+    timeout = min(1800,max(180,60+count))
     subprocess.run([java, '-Duser.home=' + str(home), '-Djava.io.tmpdir=' + str(temporary),
                     '-Dtraqen.workspace=' + str(cache), '-jar', str(RUNTIME / 'traqen-java.jar'), *arguments],
-                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=300)
+                   env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=timeout)
 
 
 def fingerprints(index, snapshot, directory, cache, java, prefix='', *, force=False):
@@ -57,16 +60,23 @@ def fingerprints(index, snapshot, directory, cache, java, prefix='', *, force=Fa
 
 class PluginEngine(Engine):
     def __init__(self, repository, cache, java, progress=None):
+        from snapshot import repository_context
+        self.project = Path(repository).resolve(strict=True)
+        git_root, self.project_prefix = repository_context(self.project)
         self.progress = progress
         self.java = java
-        super().__init__(repository, cache / 'experimental-engine', cache_base=cache, shadow=True)
+        super().__init__(git_root, cache / 'experimental-engine', cache_base=cache, shadow=True)
         rules_file = Path(__file__).parent / 'source-rules.json'
         configured = json.loads(rules_file.read_text())
         if any(isinstance(configured.get(key), list) and configured[key] for key in ('rules', 'jobRules')):
             self.options += ['--rules', str(rules_file)]
 
+    def tree(self, commit):
+        commit, files = super().tree(commit)
+        return commit, {name:meta for name,meta in files.items() if not self.project_prefix or name.startswith(self.project_prefix)}
+
     def key(self):
-        return digest({'engine': VERSION, 'host': 't61c-java-only-v1', 'jar': digest((RUNTIME / 'traqen-java.jar').read_bytes()),
+        return digest({'engine': VERSION, 'host': 't84-java-only-project-scope-v1', 'projectSubdir':self.project_prefix, 'jar': digest((RUNTIME / 'traqen-java.jar').read_bytes()),
                        'contract': digest((RUNTIME / 'contract/traqen-index.schema.json').read_bytes()), 'options': self.options,
                        'sourceRules': digest((Path(__file__).parent / 'source-rules.json').read_bytes()) if '--rules' in self.options else None})
 
@@ -74,7 +84,7 @@ class PluginEngine(Engine):
         # Retain the plugin's Java-only, trusted-bare export boundary. Never
         # import resource/configuration blobs into an experimental snapshot.
         from snapshot import snapshot
-        snapshot(self.repository, commit, target)
+        snapshot(self.project, commit, target)
 
     def _run(self, arguments):
         if self.progress and arguments and arguments[0]=='index':

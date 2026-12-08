@@ -91,7 +91,7 @@ final class SourceFingerprints {
 
     private static Map<String, Object> analyze(SortedMap<String, Path> files) throws IOException {
         JavaParser parser = new JavaParser(new ParserConfiguration()
-                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17).setCharacterEncoding(StandardCharsets.UTF_8));
+                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21).setCharacterEncoding(StandardCharsets.UTF_8));
         List<Map<String, Object>> result = new ArrayList<>();
         for (var file : files.entrySet()) {
             ParseResult<CompilationUnit> parsed = parser.parse(Files.readString(file.getValue(), StandardCharsets.UTF_8));

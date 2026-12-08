@@ -15,7 +15,7 @@ export const inject = ['webServer', 'workspaceRegistry', 'connection', 'commands
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (code, data) => ({ code, headers: { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(data) });
-const failure = error => json(error instanceof SafeError ? 400 : 500, { error: error instanceof SafeError ? error.message : '按图寻源操作失败；未记录配置或源码值' });
+const failure = error => json(error instanceof SafeError ? 400 : 500, { error: error instanceof SafeError ? error.message : '按图寻源操作失败；未记录配置或源码值', ...(error instanceof SafeError && error.projectCandidates ? {projectCandidates:error.projectCandidates} : {}) });
 export async function readBody(req) {
   const chunks = []; let length = 0;
   for await (const chunk of req) { const bytes = Buffer.from(chunk); length += bytes.length; if (length > 4096) throw new SafeError('请求过大'); chunks.push(bytes); }

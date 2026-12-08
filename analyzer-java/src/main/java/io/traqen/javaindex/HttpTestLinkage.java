@@ -77,7 +77,7 @@ final class HttpTestLinkage {
                 }
             }
         }
-        // Projects without HTTP request tests retain their existing facts byte-for-byte.
+        // In particular, ruoyi without HTTP request tests remains byte-for-byte untouched.
         if (touched) sort(document, nodes, edges, diagnostics);
     }
     private static List<Route> routes(Map<String, Map<String, Object>> nodes, List<Map<String, Object>> edges) {

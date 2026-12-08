@@ -17,6 +17,9 @@
   "files": [
     "index.js",
     "core.js",
+    "platform.js",
+    "private-cache.js",
+    "private-cache-native.py",
     "analysis-engine.js",
     "preferences.js",
     "run-history.js",
@@ -62,9 +65,7 @@
     "view-preferences.js",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "third_party_licenses",
-    "platform.js",
-    "private-cache.js"
+    "third_party_licenses"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

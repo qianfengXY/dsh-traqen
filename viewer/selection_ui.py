@@ -125,9 +125,8 @@ SELECTION_JS = r'''
   }
   function t19IndexDiagnostics(ids,scope) {
     const allowed=new Set([scope.id,...scope.ids]);
-    return ids.map(i=>{
-      const d=diagnostics[i];if(!d)return '';
-      const related=(diagnosticNodes.get(i)||[]).filter(id=>allowed.has(id));
+    return t84DiagnosticRows(ids).map(({i,d,indices})=>{
+      const related=[...new Set(indices.flatMap(j=>diagnosticNodes.get(j)||[]))].filter(id=>allowed.has(id));
       return '<article class="row diagnostic-row" data-diagnostic-index="'+escape(i)+'"><div class="row-body">'+t59DiagnosticHTML(d,related)+(related.length?'<div class="diagnostic-related"><span class="muted">关联位置（当前范围）：</span>'+related.map(id=>nodeLink(id)).join('<span class="muted"> / </span>')+'</div>':'')+'</div></article>';
     }).join('');
   }

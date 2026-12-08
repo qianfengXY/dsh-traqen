@@ -216,12 +216,12 @@ TEMPLATE = r'''<!doctype html>
   }
   function relatedDiagnostics(ids) {
     const groups = new Map();
-    ids.forEach(i => { const d = diagnostics[i]; if (!d) return; const key = d.code + '\u0000' + (d.reason || ''); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(i); });
+    t84DiagnosticRows(ids).forEach(row => { const key = row.d.code; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(row); });
     if (!groups.size) return empty('当前索引范围内未关联诊断；不代表已覆盖所有运行时行为。');
     return Array.from(groups.entries()).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, items]) => {
       const [code, reason] = key.split('\u0000');
-      return '<details class="group diagnostic-group" data-diagnostic-code="' + escape(code) + '"' + (groups.size <= 2 ? ' open' : '') + '><summary><code>' + escape(code) + '</code>' + (reason ? ' / <code>' + escape(reason) + '</code>' : '') + ' <span class="muted">(' + items.length + ')</span></summary><div class="group-body">' + items.map(i => {
-        const d = diagnostics[i], related = diagnosticNodes.get(i) || [];
+      return '<details class="group diagnostic-group" data-diagnostic-code="' + escape(code) + '"' + (groups.size <= 2 ? ' open' : '') + '><summary><code>' + escape(code) + '</code>' + (reason ? ' / <code>' + escape(reason) + '</code>' : '') + ' <span class="muted">(' + items.length + ')</span></summary><div class="group-body">' + items.map(({i,d,indices}) => {
+        const related = [...new Set(indices.flatMap(j=>diagnosticNodes.get(j)||[]))];
         return '<article class="row diagnostic-row" id="diagnostic-' + i + '" data-diagnostic-index="' + i + '" data-code="' + escape(d.code) + '" data-reason="' + escape(d.reason || '') + '"><div class="row-body">' + t59DiagnosticHTML(d, related) + (related.length ? '<div class="diagnostic-related"><span class="muted">位置关联：</span>' + related.map(id => nodeLink(id)).join('<span class="muted"> / </span>') + '</div>' : '') + '</div></article>';
       }).join('') + '</div></details>';
     }).join('');
@@ -413,11 +413,11 @@ TEMPLATE = r'''<!doctype html>
     const ids = nodeID ? nodeDiagnostics(nodeID) : allDiagnostics;
     const codes = Array.from(new Set(ids.map(i => diagnostics[i].code))).sort();
     const reasons = Array.from(new Set(ids.map(i => diagnostics[i].reason).filter(Boolean))).sort();
-    main.innerHTML = heading('DIAGNOSTICS / 可见的分析边界',nodeID ? '节点位置关联诊断' : '全部诊断',nodeID ? nodeID : '按 code 与 reason 分组保留问题原文、表达式及源码证据。') + evidenceCheckPanel() + t47DiagnosticPanel(ids) + '<div class="notice"><strong>以下保留原始分析诊断；部分调用已有可核对的补线。</strong><br>分类及已补线状态来自索引。未补线的 generated / framework 和 unknown 下游可能还有未显示的关系；诊断不会在页面生成新调用边。</div>' + (nodeID ? '<p>' + nodeLink(nodeID) + '　<a class="small" href="#diagnostics">查看全部诊断 ↗</a></p>' : '') + '<section class="panel"><div class="filters"><label class="field">搜索诊断<input id="diagnostic-search" type="search" placeholder="code、reason、表达式、文件或说明"></label><label class="field">Code<select id="diagnostic-code-filter"><option value="">全部 code</option>' + codes.map(code => '<option>' + escape(code) + '</option>').join('') + '</select></label><label class="field">Reason<select id="diagnostic-reason-filter"><option value="">全部 reason</option>' + reasons.map(reason => '<option>' + escape(reason) + '</option>').join('') + '</select></label><div id="diagnostic-count" class="small muted" role="status">' + ids.length + ' 条诊断</div></div><div id="diagnostic-list">' + relatedDiagnostics(ids) + '</div></section>';
+    main.innerHTML = heading('DIAGNOSTICS / 可见的分析边界',nodeID ? '节点位置关联诊断' : '全部诊断',nodeID ? nodeID : '按文件、诊断代码与行号合并展示；原始说明保留在详情，索引与调用计数不变。') + evidenceCheckPanel() + t47DiagnosticPanel(ids) + '<div class="notice"><strong>以下保留原始分析诊断；部分调用已有可核对的补线。</strong><br>分类及已补线状态来自索引。未补线的 generated / framework 和 unknown 下游可能还有未显示的关系；诊断不会在页面生成新调用边。</div>' + (nodeID ? '<p>' + nodeLink(nodeID) + '　<a class="small" href="#diagnostics">查看全部诊断 ↗</a></p>' : '') + '<section class="panel"><div class="filters"><label class="field">搜索诊断<input id="diagnostic-search" type="search" placeholder="code、reason、表达式、文件或说明"></label><label class="field">Code<select id="diagnostic-code-filter"><option value="">全部 code</option>' + codes.map(code => '<option>' + escape(code) + '</option>').join('') + '</select></label><label class="field">Reason<select id="diagnostic-reason-filter"><option value="">全部 reason</option>' + reasons.map(reason => '<option>' + escape(reason) + '</option>').join('') + '</select></label><div id="diagnostic-count" class="small muted" role="status">' + t84DiagnosticRows(ids).length + ' 处诊断（原始 '+ids.length+' 条）</div></div><div id="diagnostic-list">' + relatedDiagnostics(ids) + '</div></section>';
     const update = () => {
       const query = $('#diagnostic-search').value.trim().toLowerCase(), code = $('#diagnostic-code-filter').value, reason = $('#diagnostic-reason-filter').value;
       const result = ids.filter(i => { const d = diagnostics[i]; return (!code || d.code === code) && (!reason || d.reason === reason) && (!query || [d.code,d.reason,d.message,d.expression,d.evidence.file].join(' ').toLowerCase().includes(query)); });
-      $('#diagnostic-count').textContent = result.length + ' / ' + ids.length + ' 条诊断'; $('#diagnostic-list').innerHTML = relatedDiagnostics(result);
+      $('#diagnostic-count').textContent = t84DiagnosticRows(result).length + ' / ' + t84DiagnosticRows(ids).length + ' 处诊断（原始 '+result.length+' / '+ids.length+' 条）'; $('#diagnostic-list').innerHTML = relatedDiagnostics(result);
     };
     ['diagnostic-search','diagnostic-code-filter','diagnostic-reason-filter'].forEach(id => $('#' + id).addEventListener(id === 'diagnostic-search' ? 'input' : 'change',update));
   }

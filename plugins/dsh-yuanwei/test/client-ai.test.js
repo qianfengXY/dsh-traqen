@@ -124,6 +124,18 @@ test('T81 empty or throwing workspace factory and invalid selection remain visib
  let picked;const h=harness(t,'zh',(_,props)=>{picked=props;return{type:'div',props:{},children:[]};});await h.mount();await h.reply('status.json',current({state:'unbound',hasGraph:false,root:null}));h.button('选择工程文件夹').props.onClick({currentTarget:{}});await h.flush();picked.onPick('missing');await h.flush();assert.match(h.text,/没有本机路径/);assert.equal(modelCalls(h).length,0);
 });
 
+test('T84 multiple build roots are explicit choices, never automatic bindings or analysis',async t=>{
+ const choices=[{label:'backend',root:'/fixture/repo/backend'},{label:'second',root:'/fixture/repo/second'}];
+ const h=await ready(t,current({state:'unbound',hasGraph:false,root:null,projectCandidates:choices}));
+ assert.ok(h.button('选择 backend'));assert.ok(h.button('选择 second'));assert.equal(count(h,'bind'),0);
+ await h.click('选择 backend');assert.equal(h.field('工程绝对路径').props.value,choices[0].root);assert.equal(count(h,'bind'),0);assert.equal(modelCalls(h).length,0);
+ await h.click('绑定工程');assert.deepEqual(JSON.parse(h.pending('bind').options.body),{root:choices[0].root});assert.equal(modelCalls(h).length,0);
+});
+test('T84 bind errors preserve root candidates instead of silently selecting the first',async t=>{
+ const h=await ready(t,current({state:'unbound',hasGraph:false,root:null}));await h.change('工程绝对路径','/fixture/repo');await h.click('绑定工程');
+ await h.reply('bind',{error:'有多个已提交 Java 构建根，请明确选择',projectCandidates:[{label:'backend',root:'/fixture/repo/backend'},{label:'service',root:'/fixture/repo/service'}]},400);
+ assert.match(h.text,/明确选择/);assert.equal(h.field('工程绝对路径').props.value,'/fixture/repo');await h.click('选择 service');assert.equal(h.field('工程绝对路径').props.value,'/fixture/repo/service');assert.equal(count(h,'bind'),1);assert.equal(modelCalls(h).length,0);
+});
 test('T76 toolbar retains start/settings and adds one progress page entry, one status and no old AI block', async t => {
   const h = await ready(t, current({ ai: { state: 'ready', sourceCommit: 'a'.repeat(40), usage: { inputTokens: 4, outputTokens: 2 } } }));
   const header = h.find(node => node.type === 'header');

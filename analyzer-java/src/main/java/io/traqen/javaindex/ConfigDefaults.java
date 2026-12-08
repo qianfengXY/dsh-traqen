@@ -210,7 +210,7 @@ public final class ConfigDefaults {
             });
         }
         List<ConfigLinkage.Source> sources = new ArrayList<>();
-        JavaParser parser = new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17));
+        JavaParser parser = new JavaParser(new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21));
         for (Path path : paths) {
             ParseResult<CompilationUnit> parsed = parser.parse(path);
             if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) continue;

@@ -102,10 +102,10 @@ export class WorkspaceEngine {
   async prepare(workspace, explicit) {
     this.assertOpen(); const root = explicit ?? this.bindings[workspace.id] ?? workspace.path; let info;
     try { info = await validateRoot(root); } catch (error) {
-      this.assertOpen(); return { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, state: 'unbound', reason: error instanceof SafeError ? error.message : '无法校验 Java 工程', mode: '手动全量分析', analysis: idleAnalysis(), watches: [] };
+      this.assertOpen(); return { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, state: 'unbound', reason: error instanceof SafeError ? error.message : '无法校验 Java 工程', ...(error instanceof SafeError && error.projectCandidates ? {projectCandidates:error.projectCandidates} : {}), mode: '手动全量分析', analysis: idleAnalysis(), watches: [] };
     }
     this.assertOpen(); const cache = path.join(this.cacheRoot, workspaceKey(workspace.id)); await fs.mkdir(cache, { recursive: true, mode: 0o700 }); ensurePrivateDirectory(cache); this.assertOpen();
-    const state = { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, root: info.root, gitdir: info.gitdir, common: info.common, cache,
+    const state = { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, root: info.root, gitRoot:info.gitRoot, projectSubdir:info.projectSubdir, gitdir: info.gitdir, common: info.common, cache,
       state: 'idle', mode: '手动全量分析', desiredCommit: info.head, revision: 1, analyzedCommit: null, graphPath: null, watches: [], detectedAt: this.now(), running: false, history: [], analysis: idleAnalysis(), abort: new AbortController() };
     try {
       const previous = JSON.parse(await fs.readFile(path.join(cache, 'last-good.json'), 'utf8'));
@@ -285,7 +285,7 @@ export class WorkspaceEngine {
     const persistProgress = () => { const a=state.running && state.analysis.state==='ready'?{...state.analysis,state:'running',finishedAt:null}:state.analysis; state.progressJournal.save(a); };
     state.progressJournal.save(state.analysis,{begin:true});
     const emitProgress = event => { if(this.live(state)&&state.analysis.runId===runId){applyProgress(state.analysis.progress,event,this.now());state.analysis.percent=state.analysis.progress.percent;persistProgress();} };
-    const args = { root: state.root, cache: state.cache, commit, signal: controller.signal, runId, onProgress:emitProgress, previousBuildId:state.buildId, experimentalEngine: plan?.experimentalEngine ?? this.getPreferences(state).experimentalEngine };
+    const args = { root: state.root, gitRoot:state.gitRoot, projectSubdir:state.projectSubdir, cache: state.cache, commit, signal: controller.signal, runId, onProgress:emitProgress, previousBuildId:state.buildId, experimentalEngine: plan?.experimentalEngine ?? this.getPreferences(state).experimentalEngine };
     let requiresAutoFeature = false;
     const valid = () => this.live(state) && !controller.signal.aborted && state.revision === revision && state.desiredCommit === commit && state.analysis.runId === runId && (!requiresAutoFeature || this.getPreferences(state).autoIncrementalUpdate);
     const guard = () => { if (!valid()) throw new SafeError('分析已取消或提交已变化；已发布的源码图与原功能树保持不变'); };
@@ -299,7 +299,7 @@ export class WorkspaceEngine {
       guard();
       const finishedAt = this.now(), durationMs = finishedAt - startedAt;
       const analysis = { ...state.analysis, codePublished: true, ...(final ? { state: 'ready', percent: 100, elapsedMs: durationMs, finishedAt, error: null } : {}) };
-      const saved = { root: state.root, buildId: result.buildId, analyzedCommit: commit, analyzerVersion: result.analyzerVersion, analysisProfile: result.analysisProfile ?? ANALYSIS_PROFILE,
+      const saved = { root: state.root, gitRoot:state.gitRoot, projectSubdir:state.projectSubdir, buildId: result.buildId, analyzedCommit: commit, analyzerVersion: result.analyzerVersion, analysisProfile: result.analysisProfile ?? ANALYSIS_PROFILE,
         nodes: result.nodes, edges: result.edges, detectedAt: state.detectedAt, startedAt, finishedAt, durationMs, analysis, ...(accepted ? { ai: accepted } : {}) };
       const bytes = Buffer.from(JSON.stringify(saved)), temp = path.join(state.cache, `last-good.${runId}.tmp`);
       await fs.writeFile(temp, bytes, { mode: 0o600 }); guard();
@@ -430,7 +430,7 @@ export class WorkspaceEngine {
   status(state) {
     const runs=this.getRuns(state);
     const history=runs.runs.map(({runId,project,startedAt,finishedAt,durationMs,trigger,kind,commit,outcome,failureSummary,model})=>({runId,project,startedAt,finishedAt,durationMs,trigger,kind,commit,outcome,failureSummary,model}));
-    const keys = ['workspaceId', 'workspaceTitle', 'workspacePath', 'root', 'state', 'mode', 'reason', 'analyzedCommit', 'desiredCommit', 'analyzerVersion', 'analysisProfile', 'nodes', 'edges', 'detectedAt', 'startedAt', 'finishedAt', 'durationMs', 'history','queuedCommit','publishedScale'];
+    const keys = ['workspaceId', 'workspaceTitle', 'workspacePath', 'root', 'gitRoot', 'projectSubdir', 'projectCandidates', 'state', 'mode', 'reason', 'analyzedCommit', 'desiredCommit', 'analyzerVersion', 'analysisProfile', 'nodes', 'edges', 'detectedAt', 'startedAt', 'finishedAt', 'durationMs', 'history','queuedCommit','publishedScale'];
     const analysis = { ...(scopedAnalysis(state) ?? idleAnalysis()) };
     // A code/reuse publication can precede awaited feature work. The live task,
     // not that intermediate saved pointer, owns the public running state.
