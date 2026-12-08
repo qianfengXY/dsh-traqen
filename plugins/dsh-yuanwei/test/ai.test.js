@@ -11,10 +11,11 @@ import { git, run, buildGraph } from '../core.js';
 
 async function fixture(t, { real = false } = {}) {
   const base = path.join(releaseRealpath(releaseTmpdir()), 'traqen-ai-tests'); await fs.mkdir(base, { recursive: true });
-  const directory = await fs.mkdtemp(path.join(base, 'case-'));
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(base, 'case-')));
+  // Resolve Windows 8.3 aliases without weakening the analyzer's no-link guard.
   // All cleanup targets are exact mkdtemp children, not a user-supplied path.
   t.after(async () => {
-    assert.equal(path.dirname(directory), base);
+    assert.equal(path.dirname(directory), await fs.realpath(base));
     const writable = async p => { const stat = await fs.lstat(p); if (stat.isSymbolicLink()) return; await fs.chmod(p, stat.isDirectory() ? 0o700 : 0o600); if (stat.isDirectory()) for (const name of await fs.readdir(p)) await writable(path.join(p, name)); };
     await writable(directory); await fs.rm(directory, { recursive: true, force: true });
   });

@@ -1,3 +1,6 @@
 # Analyzer fixtures and golden files are raw-byte test inputs, not editor text.
 # Preserve their committed bytes on Windows too; never normalize corpus inputs.
 /analyzer-java/src/test/resources/** -text
+# Product-owned design-kit assets are SHA-256 pinned; preserve their exact bytes.
+# This never changes the line endings of any analyzed repository or corpus.
+/viewer/design_kit/** -text

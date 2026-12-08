@@ -3,6 +3,7 @@ import {RunJournal,makeRunRecord,runCounts,captureTopology} from './run-history.
 import {scopedAnalysis} from './pending-projection.js';
 import {preferenceValue,viewerPreferences} from './view-preferences.js';
 import {summarizeFailureCalls} from './failure-audit.js';
+import {ensurePrivateDirectory} from './private-cache.js';
 import { watch, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
@@ -31,6 +32,7 @@ export class WorkspaceEngine {
   live(state) { return !this.disposed && !state.closed && this.states.get(state.workspaceId) === state; }
   async init() {
     await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
+    ensurePrivateDirectory(this.cacheRoot);
     for (const [name, field] of [['bindings', 'bindings'], ['opened', 'opened'], ['preferences', 'preferences']]) {
       if (this.disposed) return;
       try {
@@ -102,7 +104,7 @@ export class WorkspaceEngine {
     try { info = await validateRoot(root); } catch (error) {
       this.assertOpen(); return { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, state: 'unbound', reason: error instanceof SafeError ? error.message : '无法校验 Java 工程', mode: '手动全量分析', analysis: idleAnalysis(), watches: [] };
     }
-    this.assertOpen(); const cache = path.join(this.cacheRoot, workspaceKey(workspace.id)); await fs.mkdir(cache, { recursive: true, mode: 0o700 }); this.assertOpen();
+    this.assertOpen(); const cache = path.join(this.cacheRoot, workspaceKey(workspace.id)); await fs.mkdir(cache, { recursive: true, mode: 0o700 }); ensurePrivateDirectory(cache); this.assertOpen();
     const state = { workspaceId: workspace.id, workspaceTitle: workspace.title, workspacePath: workspace.path, root: info.root, gitdir: info.gitdir, common: info.common, cache,
       state: 'idle', mode: '手动全量分析', desiredCommit: info.head, revision: 1, analyzedCommit: null, graphPath: null, watches: [], detectedAt: this.now(), running: false, history: [], analysis: idleAnalysis(), abort: new AbortController() };
     try {

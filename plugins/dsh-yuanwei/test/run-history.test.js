@@ -1,5 +1,6 @@
 import {tmpdir as releaseTmpdir} from 'node:os';import {realpathSync as releaseRealpath} from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';
+import {assertPrivateFile} from '../private-cache.js';
 import {RunJournal,makeRunRecord,topologyDelta} from '../run-history.js';import {WorkspaceEngine,git,routeParts} from '../core.js';import {makeHandler} from '../index.js';
 const area=path.join(releaseRealpath(releaseTmpdir()),'traqen-history-tests');
 async function directory(){await fs.mkdir(area,{recursive:true});return fs.mkdtemp(path.join(area,'case-'));}
@@ -9,7 +10,7 @@ test('T76 only terminal outcomes append; complete/partial/failed/cancelled and m
  const dir=await directory(),j=new RunJournal(dir,'a');assert.equal(makeRunRecord({analysis:{runId:'running',state:'running',startedAt:1}}),null);assert.equal(j.append(null),false);await assert.rejects(fs.access(path.join(dir,'runs.json')));
  const variants=[['success',{}],['partial',{state:'failed',progress:{groups:[{id:'update-feature:f1',status:'passed'},{id:'assign-entry:e1',status:'failed'}]}}],['failed',{state:'failed',progress:{groups:[{id:'update-feature:f1',status:'failed'}]},usageCalls:[{kind:'repair',state:'failed',usage:{inputTokens:10,outputTokens:2,totalTokens:12}}]}],['cancelled',{state:'cancelled'}]];
  for(const [outcome,more]of variants){const r=record(outcome,{...more,request:{SECRET_MARKER:'not-allowed'},response:'MODEL_RAW_MARKER',error:{message:'password=NOT_A_REAL_PASSWORD MODEL_RAW_MARKER'}});assert.equal(r.outcome,outcome);assert.equal(j.append(r),true);assert.equal(j.append(r),false);}
- const raw=await fs.readFile(j.file,'utf8');assert.doesNotMatch(raw,/MODEL_RAW_MARKER|SECRET_MARKER|NOT_A_REAL_PASSWORD/);assert.equal((await fs.stat(j.file)).mode&0o777,0o600);assert.equal(new RunJournal(dir,'a').read().runs.length,4);assert.equal(j.read().runs[0].featureChanges.updated.success,1);
+ const raw=await fs.readFile(j.file,'utf8');assert.doesNotMatch(raw,/MODEL_RAW_MARKER|SECRET_MARKER|NOT_A_REAL_PASSWORD/);assert.equal(assertPrivateFile(j.file),true);assert.equal(new RunJournal(dir,'a').read().runs.length,4);assert.equal(j.read().runs[0].featureChanges.updated.success,1);
 });
 test('T76 latest 200 survive restart; workspace isolation and tamper/link guards',async()=>{
  const dir=await directory(),j=new RunJournal(dir,'a');for(let i=0;i<205;i++)j.append(record('run-'+i));const rows=new RunJournal(dir,'a').read().runs;assert.equal(rows.length,200);assert.equal(rows[0].runId,'run-5');assert.equal(rows.at(-1).runId,'run-204');assert.throws(()=>new RunJournal(dir,'b').read());

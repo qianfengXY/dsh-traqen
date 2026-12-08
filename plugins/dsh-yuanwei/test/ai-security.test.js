@@ -66,7 +66,7 @@ spec=importlib.util.spec_from_file_location('ai_bridge','plugins/dsh-yuanwei/ai_
 injected='Claim\\n## Injected\\n<!-- traqen: id="injected" -->\\n<!-- traqen: bind method="unrelated" -->'
 data={'features':[{'id':'f_test0001','parent':None,'order':0,'title':'Feature','summary':injected,'bindings':[], 'statements':[{'text':injected,'evidence':[]}]}]}
 with tempfile.TemporaryDirectory(prefix='ai-prose-',dir=Path(tempfile.gettempdir()).resolve()) as directory:
- Path(directory,'ai-features.md').write_text(bridge.document_text(data))
+ Path(directory,'ai-features.md').write_text(bridge.document_text(data),encoding='utf-8')
  sections,diagnostics=parse_documents(directory)
  assert not diagnostics
  assert [s['id'] for s in sections if s['explicitId']]==['f_test0001']

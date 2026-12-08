@@ -8,7 +8,7 @@ import {WorkspaceEngine} from '../analysis-engine.js';
 import {preferenceValue,viewerPreferences,preferenceBootstrap,decorateViewer} from '../view-preferences.js';
 
 test('T72 workspace-only presentation preferences survive restart without analysis and reject other data',async t=>{
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'yuanwei-t72-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'yuanwei-t72-')));t.after(async()=>{assert.ok(path.basename(root).startsWith('yuanwei-t72-'));assert.equal(await fs.realpath(root),root);await fs.rm(root,{recursive:true,force:true});});
  let calls=0;const engine=new WorkspaceEngine({cacheRoot:root,build:async()=>{calls++;throw Error('NO WORK');}});await engine.init();t.after(()=>engine.dispose());
  const a={workspaceId:'a'},b={workspaceId:'b'};await Promise.all([engine.saveViewPreferences(a,{key:'traqen.edgeFilters',value:'{"up":false,"down":false}'}),engine.saveViewPreferences(a,{key:'traqen.detailPanel.open',value:'open'})]);
  assert.equal(engine.getViewPreferences(a)['traqen.detailPanel.open'],'open');assert.deepEqual(engine.getViewPreferences(b),{});

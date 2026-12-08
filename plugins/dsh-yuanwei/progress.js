@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {ensurePrivateDirectory} from './private-cache.js';
 const STAGES=[['parse-registration','解析登记'],['symbol-linking','符号关联'],['entry-data','接口与数据操作识别'],['coverage','覆盖计算'],['evidence','证据核对'],['page','页面生成'],['features','功能树生成／更新']];
 export function createProgress({runId,commit,startedAt,willCallModel=false,concurrency=2}){return{version:1,runId,commit,state:'running',startedAt,updatedAt:startedAt,percent:0,etaMs:null,etaEstimated:true,concurrency,scale:null,incremental:null,stages:STAGES.map(([id,name])=>({id,name,state:'queued',startedAt:null,finishedAt:null,completed:null,total:null})),model:{requested:willCallModel,callsCompleted:0,callsEstimated:willCallModel?1:0,retries:0,failures:0,usage:{}},groups:[],partialPublications:0,lastPublishedBuild:null};}
 export function applyProgress(p,event,now=Date.now()){
@@ -29,6 +30,6 @@ export function applyProgress(p,event,now=Date.now()){
 export class ProgressJournal{
  constructor(cache,root){this.file=path.join(cache,'analysis-progress.json');this.root=root;}
  read(){try{const s=fs.lstatSync(this.file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>16*1024*1024)return null;const v=JSON.parse(fs.readFileSync(this.file,'utf8'));return v.version===1&&v.root===this.root&&typeof v.analysis?.runId==='string'?v:null;}catch{return null;}}
- save(analysis,{begin=false}={}){if(!analysis?.runId)return false;const old=this.read();if(old&&old.analysis.runId!==analysis.runId&&!begin)return false;if(old&&old.analysis.startedAt>analysis.startedAt)return false;const temp=this.file+'.'+randomUUID()+'.tmp';try{fs.writeFileSync(temp,JSON.stringify({version:1,root:this.root,analysis}),{mode:0o600,flag:'wx'});fs.renameSync(temp,this.file);return true;}finally{try{fs.unlinkSync(temp);}catch{}}}
+ save(analysis,{begin=false}={}){if(!analysis?.runId)return false;const old=this.read();if(old&&old.analysis.runId!==analysis.runId&&!begin)return false;if(old&&old.analysis.startedAt>analysis.startedAt)return false;const temp=this.file+'.'+randomUUID()+'.tmp';try{ensurePrivateDirectory(path.dirname(this.file));fs.writeFileSync(temp,JSON.stringify({version:1,root:this.root,analysis}),{mode:0o600,flag:'wx'});fs.renameSync(temp,this.file);return true;}finally{try{fs.unlinkSync(temp);}catch{}}}
  restore(){const v=this.read();if(!v)return null;const a=v.analysis;if(a.state==='running'){a.state='cancelled';a.cancelReason='插件重载或任务中断；已核对分组保留，请手动续跑';a.finishedAt=a.progress?.updatedAt??a.startedAt;a.elapsedMs=Math.max(0,a.finishedAt-a.startedAt);if(a.progress){a.progress.state='interrupted';a.progress.requiresManualResume=true;a.progress.etaMs=null;}}if(a.progress)a.progress.restored=true;return a;}
 }

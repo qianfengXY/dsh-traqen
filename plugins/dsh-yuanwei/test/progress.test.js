@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createProgress,applyProgress,ProgressJournal} from '../progress.js';
 import {runPool,withBackoff} from '../group-scheduler.js';
+import {assertPrivateFile} from '../private-cache.js';
 const gate=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return{promise,resolve};};
 test('progress weights, real counters, retry usage and terminal state are deterministic',()=>{
  const p=createProgress({runId:'r',commit:'a'.repeat(40),startedAt:1000,willCallModel:true});
@@ -16,7 +17,7 @@ test('progress weights, real counters, retry usage and terminal state are determ
 test('atomic persistent journal restores interruption without starting work and rejects stale run callbacks',async t=>{
  const cache=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'t67-progress-')));t.after(()=>fs.rm(cache,{recursive:true,force:true}));const j=new ProgressJournal(cache,'/fixture');const analysis={runId:'r1',state:'running',startedAt:1000,progress:createProgress({runId:'r1',commit:'a'.repeat(40),startedAt:1000})};
  j.save(analysis,{begin:true});const restored=new ProgressJournal(cache,'/fixture').restore();assert.equal(restored.state,'cancelled');assert.equal(restored.progress.requiresManualResume,true);assert.equal(restored.progress.restored,true);assert.equal(new ProgressJournal(cache,'/other').restore(),null);
- j.save({...analysis,runId:'r2',startedAt:2000},{begin:true});assert.equal(j.save(analysis),false);assert.equal(j.read().analysis.runId,'r2');assert.equal((await fs.stat(j.file)).mode&0o777,0o600);
+ j.save({...analysis,runId:'r2',startedAt:2000},{begin:true});assert.equal(j.save(analysis),false);assert.equal(j.read().analysis.runId,'r2');assert.equal(assertPrivateFile(j.file),true);
 });
 test('model pool defaults to two and never exceeds the configured bound',async()=>{
  const first=gate(),release=gate();let active=0,maximum=0,started=0;const task=runPool([1,2,3,4],async n=>{active++;started++;maximum=Math.max(maximum,active);if(started===2)first.resolve();await release.promise;active--;return n*2;});await first.promise;assert.equal(started,2);release.resolve();assert.deepEqual(await task,[2,4,6,8]);assert.equal(maximum,2);

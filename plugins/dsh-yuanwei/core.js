@@ -1,4 +1,5 @@
 import {watchStages} from './stage-watch.js';
+import {ensurePrivateDirectory} from './private-cache.js';
 import {nullDevice,samePath,gitReadOptions,gitErrorLine,detectPython,javaNames,windowsTreeKill} from './platform.js';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
@@ -78,6 +79,7 @@ export function routeParts(url) {
 export { WorkspaceEngine } from './analysis-engine.js';
 export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{}, previousBuildId, experimentalEngine = false }) {
   const startedAt = Date.now();
+  ensurePrivateDirectory(cache);
   const buildId = `build-${randomUUID()}`, dest = path.join(cache, buildId); await fs.mkdir(dest, { mode: 0o700 });
   const javaSpec=javaNames(process.env.JAVA_HOME);
   const localJava = path.resolve(PACKAGE, '../../.toolchain/jdk/Contents/Home/bin',javaSpec.fallback);
