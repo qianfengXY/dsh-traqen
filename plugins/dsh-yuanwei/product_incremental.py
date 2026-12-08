@@ -19,7 +19,9 @@ from incremental.engine import Engine, VERSION, digest, method_fingerprints, JAV
 def java_run(java, arguments, cache):
     home, temporary = cache / 'jvm-home', cache / 'jvm-tmp'
     home.mkdir(exist_ok=True); temporary.mkdir(exist_ok=True)
-    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in os.environ}
+    # Windows JVM startup needs this OS directory even with an explicit executable.
+    # Preserve the minimal allowlist; never inherit model/provider configuration.
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
     source = Path(arguments[arguments.index('--repo-root')+1]) if '--repo-root' in arguments else None
     count = sum(1 for file in source.rglob('*.java') if not file.is_symlink() and JAVA.fullmatch(file.relative_to(source).as_posix())) if source else 0
     timeout = min(1800,max(180,60+count))
