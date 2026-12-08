@@ -6,10 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { run, validateRoot, WorkspaceEngine } from '../core.js';
+import { nullDevice } from '../platform.js';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const base = path.join(releaseRealpath(releaseTmpdir()), 'traqen-git-tests');
-const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-const rawGit = (root, ...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-C', root, ...args], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: nullDevice() };
+const rawGit = (root, ...args) => execFileSync('git', ['-c', `core.hooksPath=${nullDevice()}`, '-c', 'commit.gpgsign=false', '-C', root, ...args], { env, stdio: ['ignore', 'pipe', 'ignore'] });
 async function fixture(t) {
   await fs.mkdir(base, { recursive: true }); const parent = await fs.realpath(base), root = await fs.mkdtemp(path.join(parent, 'case-'));
   t.after(async () => {
@@ -31,7 +32,7 @@ test('root validation never executes a configured fsmonitor; trusted archive nev
   await fs.writeFile(monitor, `#!/bin/sh\nprintf x >> ${JSON.stringify(marker)}\nprintf 'synthetic-token\\000'\n`); await fs.chmod(monitor, 0o755);
   rawGit(root, 'config', 'filter.synthetic.smudge', `sh ${JSON.stringify(smudge)}`);
   rawGit(root, 'archive', '--format=tar', commit, '--', 'src/main/java/Main.java'); assert.ok((await fs.stat(marker)).size > 0, 'positive control must reach the synthetic smudge marker'); await fs.truncate(marker, 0);
-  rawGit(root, 'config', 'core.fsmonitor', monitor);
+  rawGit(root, 'config', 'core.fsmonitor', `sh ${JSON.stringify(monitor)}`);
   rawGit(root, 'ls-files', '-z', '*.java'); assert.ok((await fs.stat(marker)).size > 0, 'positive control must reach the synthetic fsmonitor marker'); await fs.truncate(marker, 0);
   const info = await validateRoot(root); assert.equal(info.head, commit); assert.equal((await fs.stat(marker)).size, 0);
   rawGit(root, 'config', 'filter.synthetic.process', `sh ${JSON.stringify(smudge)}`); rawGit(root, 'config', 'filter.synthetic.required', 'true');
@@ -47,7 +48,7 @@ test('archive refuses alternate object stores rather than following an unapprove
 });
 test('child Git environment disables inherited config injection, network lazy fetching and optional writes', async () => {
   const result = JSON.parse((await run(process.execPath, ['-e', "process.stdout.write(JSON.stringify({lazy:process.env.GIT_NO_LAZY_FETCH,protocol:process.env.GIT_ALLOW_PROTOCOL,global:process.env.GIT_CONFIG_GLOBAL,locks:process.env.GIT_OPTIONAL_LOCKS,replace:process.env.GIT_NO_REPLACE_OBJECTS}))"])).toString());
-  assert.deepEqual(result, { lazy: '1', protocol: '', global: '/dev/null', locks: '0', replace: '1' });
+  assert.deepEqual(result, { lazy: '1', protocol: '', global: nullDevice(), locks: '0', replace: '1' });
 });
 test('status exposes an opaque graph version but never the cache file path', () => {
   const status = new WorkspaceEngine().status({ graphPath: '/synthetic/cache/build-current/view.html', buildId: 'build-current', analyzedCommit: 'a'.repeat(40) });

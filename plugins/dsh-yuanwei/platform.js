@@ -1,10 +1,10 @@
 import path from 'node:path';
 export const directorySyncSupported=(platform=process.platform)=>platform!=='win32';
 export const nullDevice=(platform=process.platform)=>platform==='win32'?'NUL':'/dev/null';
-export function pathKey(value,platform=process.platform){const p=platform==='win32'?path.win32:path;const key=p.resolve(value);return platform==='win32'?key.toLowerCase():key;}
+export function pathKey(value,platform=process.platform){const p=platform==='win32'?path.win32:path.posix;const key=p.resolve(value);return platform==='win32'?key.toLowerCase():key;}
 export const samePath=(a,b,platform=process.platform)=>typeof a==='string'&&typeof b==='string'&&pathKey(a,platform)===pathKey(b,platform);
 // Trust only the explicitly selected/bound root for this read-only command. Never '*'.
-export function gitReadOptions(root,platform=process.platform){const p=platform==='win32'?path.win32:path;return['-c','core.fsmonitor=false','-c',`core.hooksPath=${nullDevice(platform)}`,...(root?['-c',`safe.directory=${platform==='win32'?p.resolve(root).replaceAll('\\','/'):p.resolve(root)}`]:[])];}
+export function gitReadOptions(root,platform=process.platform){const p=platform==='win32'?path.win32:path.posix;return['-c','core.fsmonitor=false','-c',`core.hooksPath=${nullDevice(platform)}`,...(root?['-c',`safe.directory=${platform==='win32'?p.resolve(root).replaceAll('\\','/'):p.resolve(root)}`]:[])];}
 export function gitErrorLine(stderr){
  let line=String(stderr??'').split(/\r?\n/).find(v=>v.trim())?.trim()??'';
  line=line.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,1024);
@@ -21,5 +21,5 @@ export async function detectPython({runner,platform=process.platform,signal}={})
  }
  throw Error('未找到 Python 3.10 或更高版本；Windows 请安装 Python 与 py 启动器，并将 Git、Python、Java 加入 DSH 启动环境的 PATH');
 }
-export function javaNames(home,platform=process.platform){const p=platform==='win32'?path.win32:path;const executable=platform==='win32'?'java.exe':'java';return{home:home?p.join(home.replace(/^"(.*)"$/,'$1'),'bin',executable):null,fallback:executable};}
+export function javaNames(home,platform=process.platform){const p=platform==='win32'?path.win32:path.posix;const executable=platform==='win32'?'java.exe':'java';return{home:home?p.join(home.replace(/^"(.*)"$/,'$1'),'bin',executable):null,fallback:executable};}
 export function windowsTreeKill(pid){if(!Number.isSafeInteger(pid)||pid<=1)throw Error('Invalid owned child PID');return{command:'taskkill',args:['/PID',String(pid),'/T','/F']};}

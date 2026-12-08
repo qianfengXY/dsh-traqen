@@ -75,7 +75,7 @@ test('failure retains last good graph and marks stale; forced rebuild works at s
 });
 test('real gitdir and common-dir are resolved for linked worktrees', async () => {
   const { dir, repo } = await fixture(); const linked = path.join(dir, 'linked'); await git(repo, 'worktree', 'add', '-qb', 'linked', linked);
-  const info = await validateRoot(linked); assert.notEqual(info.gitdir, path.join(linked, '.git')); assert.equal(info.common, path.join(repo, '.git')); assert.match(info.gitdir, /worktrees/);
+  const info = await validateRoot(linked); assert.notEqual(info.gitdir, path.join(linked, '.git')); assert.equal(info.common, await fs.realpath(path.join(repo, '.git'))); assert.match(info.gitdir, /worktrees/);
 });
 test('snapshot uses committed files only; config and symlinks are excluded; files are read-only', async () => {
   const { dir, repo } = await fixture(); await fs.writeFile(path.join(repo, 'application.yml'), 'harmless_fixture: true'); await fs.mkdir(path.join(repo, 'src/main/resources'), { recursive: true }); await fs.writeFile(path.join(repo, 'src/main/resources/spring.xml'), '<beans/>'); await fs.writeFile(path.join(repo, 'src/main/java/extra.xml'), '<beans/>'); await fs.symlink('/etc/passwd', path.join(repo, 'outside-link')); await git(repo, 'add', '.'); await git(repo, 'commit', '-qm', 'snapshot fixtures');

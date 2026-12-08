@@ -6,7 +6,7 @@ No corpus build, test, script, model client, profile or UI dependency exists her
 """
 from __future__ import annotations
 import contextlib
-import fcntl
+import errno
 import hashlib
 import io
 import json
@@ -22,6 +22,42 @@ VERSION = 't61-engine-v1'
 JAVA = re.compile(r'(?:[^/]+/)*src/(?:main|test)/java/.+\.java\Z')
 BUILD = re.compile(r'(?:^|/)(?:pom\.xml|[^/]*\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|gradle\.properties|lombok\.config|module-info\.java|\.gitattributes|\.mvn/.*|gradle/.*|mvnw(?:\.cmd)?|gradlew(?:\.bat)?|build\.xml|[^/]*\.jar)$')
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextlib.contextmanager
+def exclusive_file_lock(path):
+    """Serialize only this cache lock; importing facts must work without fcntl."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('Linked cache lock forbidden')
+    with path.open('a+b') as handle:
+        if os.name == 'nt':
+            import msvcrt
+            # Windows byte-range locks require one real byte at offset zero.
+            if handle.seek(0, os.SEEK_END) == 0:
+                handle.write(b'\0')
+                handle.flush()
+            handle.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def digest(value):
@@ -234,8 +270,7 @@ class Engine:
         return output, raw, (time.perf_counter() - start) * 1000
 
     def run(self, revision='HEAD', *, full=False, ignore_small=False):
-        with (self.cache / 'engine.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with exclusive_file_lock(self.cache / 'engine.lock'):
             return self._locked(revision, full=full, ignore_small=ignore_small)
 
     def _locked(self, revision, *, full, ignore_small):
