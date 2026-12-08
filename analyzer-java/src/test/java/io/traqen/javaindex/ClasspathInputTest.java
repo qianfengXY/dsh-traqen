@@ -15,7 +15,7 @@ class ClasspathInputTest {
         Path root = workspace(), a = root.resolve(".toolchain/m2/a/one.jar"), b = root.resolve(".toolchain/m2/b/two.jar");
         Files.createDirectories(a.getParent()); Files.createDirectories(b.getParent());
         Files.write(a, new byte[0]); Files.write(b, new byte[0]);
-        Path input = root.resolve("cp.txt"); Files.writeString(input, b+":"+a+":"+a+"\n");
+        Path input = root.resolve("cp.txt"); Files.writeString(input, String.join(java.io.File.pathSeparator, b.toString(), a.toString(), a.toString())+"\n");
         assertEquals(List.of(a,b), ClasspathInput.read(input, root));
         Files.writeString(input, "\n"); assertEquals(List.of(), ClasspathInput.read(input, root));
     }

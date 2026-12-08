@@ -57,7 +57,7 @@ class IncrementalFactsTest {
         Path checkpoint=root.resolveSibling(root.getFileName()+"-raw.json"),selected=root.resolveSibling(root.getFileName()+"-selected.json");
         try {
             AnalysisReuse.begin(null,null,checkpoint);var original=JpaDataOperationsTest.result(root);AnalysisReuse.finish();
-            List<String> files;try(var walk=Files.walk(root)){files=walk.filter(f->f.toString().endsWith(".java")&&!f.toString().endsWith("ServiceImpl.java")).map(f->root.relativize(f).toString()).sorted().toList();}
+            List<String> files;try(var walk=Files.walk(root)){files=walk.filter(f->f.toString().endsWith(".java")&&!f.toString().endsWith("ServiceImpl.java")).map(f->root.relativize(f).toString().replace(java.io.File.separatorChar,'/')).sorted().toList();}
             Files.writeString(selected,new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(files));
             AnalysisReuse.begin(checkpoint,selected,null);var cached=JpaDataOperationsTest.result(root);AnalysisReuse.finish();
             assertArrayEquals(IndexDocument.bytes(original),IndexDocument.bytes(cached));
@@ -70,7 +70,7 @@ class IncrementalFactsTest {
             AnalysisReuse.begin(null,null,checkpoint);
             var original=JpaDataOperationsTest.result(root);AnalysisReuse.finish();
             List<String> files;
-            try(var walk=Files.walk(root)){files=walk.filter(f->f.toString().endsWith(".java")).map(f->root.relativize(f).toString()).sorted().toList();}
+            try(var walk=Files.walk(root)){files=walk.filter(f->f.toString().endsWith(".java")).map(f->root.relativize(f).toString().replace(java.io.File.separatorChar,'/')).sorted().toList();}
             Files.writeString(selected,new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(files));
             AnalysisReuse.begin(checkpoint,selected,null);
             var cached=JpaDataOperationsTest.result(root);AnalysisReuse.finish();

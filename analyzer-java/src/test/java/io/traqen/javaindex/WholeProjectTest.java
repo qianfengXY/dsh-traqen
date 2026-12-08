@@ -200,14 +200,22 @@ class WholeProjectTest {
         Path source = repo.resolve("src/main/java/Library.java");
         byte[] bytes = Files.readAllBytes(source);
         var mtime = Files.getLastModifiedTime(source);
-        Set<PosixFilePermission> original = Files.getPosixFilePermissions(source);
-        Files.setPosixFilePermissions(source, Set.of(PosixFilePermission.OWNER_READ));
+        boolean posix = Files.getFileStore(source).supportsFileAttributeView("posix");
+        Set<PosixFilePermission> original = posix ? Files.getPosixFilePermissions(source) : Set.of();
+        boolean originalReadOnly = !posix && (boolean) Files.getAttribute(source, "dos:readonly");
+        if (posix) Files.setPosixFilePermissions(source, Set.of(PosixFilePermission.OWNER_READ));
+        else Files.setAttribute(source, "dos:readonly", true);
         try {
             Main.run(command(repo, out, "--discover-roots", "--all-methods", "--no-config-values"));
             assertArrayEquals(bytes, Files.readAllBytes(source));
             assertEquals(mtime, Files.getLastModifiedTime(source));
+            if (posix) assertEquals(Set.of(PosixFilePermission.OWNER_READ), Files.getPosixFilePermissions(source));
+            else assertEquals(Boolean.TRUE, Files.getAttribute(source, "dos:readonly"));
             assertFalse(Files.exists(repo.resolve(".git")));
-        } finally { Files.setPosixFilePermissions(source, original); }
+        } finally {
+            if (posix) Files.setPosixFilePermissions(source, original);
+            else Files.setAttribute(source, "dos:readonly", originalReadOnly);
+        }
     }
 
     @Test void modeFlagsAreExplicitUniqueAndRejectUnsupportedSha256() throws Exception {

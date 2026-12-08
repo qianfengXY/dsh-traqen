@@ -1,0 +1,3 @@
+# Analyzer fixtures and golden files are raw-byte test inputs, not editor text.
+# Preserve their committed bytes on Windows too; never normalize corpus inputs.
+/analyzer-java/src/test/resources/** -text
