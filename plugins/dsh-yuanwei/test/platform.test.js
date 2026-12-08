@@ -44,6 +44,15 @@ test('T81 actual host git failure carries a safe diagnostic rather than an opaqu
  const dir=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'t81-git-')));t.after(async()=>{assert.ok(path.basename(dir).startsWith('t81-git-'));assert.equal(await fs.realpath(dir),dir);await fs.rm(dir,{recursive:true,force:true});});
  await assert.rejects(git(dir,'rev-parse','--show-toplevel'),error=>/git 执行失败.*not a git repository/.test(error.message));
 });
+test('T83 Python JSON pipe is UTF-8 even when the inherited default mode is disabled',async()=>{
+ const old=process.env.PYTHONUTF8;
+ try{
+  process.env.PYTHONUTF8='0';
+  const program="import sys,json\nprint(json.dumps({'text':chr(0x4e2d)+chr(0x6587),'utf8Mode':sys.flags.utf8_mode},ensure_ascii=False))";
+  const value=JSON.parse((await runPython(['-c',program])).toString('utf8'));
+  assert.equal(value.text,'中文');assert.equal(value.utf8Mode,1);
+ }finally{if(old===undefined)delete process.env.PYTHONUTF8;else process.env.PYTHONUTF8=old;}
+});
 test('T81 actual Python bridge keeps platform null device, scoped trust and Git config isolation',async()=>{
  const program=`import sys,json,os\nsys.path.insert(0,sys.argv[1])\nimport snapshot\nenv=snapshot.git_environment()\nprint(json.dumps({'null':os.devnull,'global':env['GIT_CONFIG_GLOBAL'],'system':env['GIT_CONFIG_SYSTEM'],'options':snapshot.repository_options(os.getcwd())}))`;
  const value=JSON.parse((await runPython(['-I','-c',program,path.resolve('plugins/dsh-yuanwei')])).toString());assert.equal(value.global,value.null);assert.equal(value.system,value.null);assert.ok(value.options.includes('core.hooksPath='+value.null));assert.ok(value.options.some(v=>v.startsWith('safe.directory=')&&v!=='safe.directory=*'));

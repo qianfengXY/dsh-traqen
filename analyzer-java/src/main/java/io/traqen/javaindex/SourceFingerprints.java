@@ -204,7 +204,7 @@ final class SourceFingerprints {
         try {
             Files.write(temporary, bytes);
             // Do not silently downgrade to a non-atomic replacement on an unsupported filesystem.
-            Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            AtomicOutput.replace(temporary, output);
         } finally { Files.deleteIfExists(temporary); }
     }
 

@@ -51,7 +51,9 @@ export async function repositoryRoot(input) {
 }
 export async function git(root, ...args) { const repository = await repositoryRoot(root); return (await run('git', [...gitReadOptions(repository), '-C', root, ...args], { timeout: 15000, limit: 65536 })).toString().trim(); }
 let pythonSpec;
-export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;return run(spec.command,[...spec.args,...args],options);}
+// The JSON byte protocol must not depend on Windows' ANSI pipe encoding.
+// Enable UTF-8 for this owned child only; never change the user's OS locale.
+export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;return run(spec.command,[...spec.args,'-X','utf8',...args],options);}
 const exists = async p => { try { await fs.access(p); return true; } catch { return false; } };
 const BUILD_FILES = new Set(['pom.xml','build.gradle','build.gradle.kts','settings.gradle','settings.gradle.kts']);
 const STANDARD_JAVA = /(^|\/)src\/(main|test)\/java\/.+\.java$/;

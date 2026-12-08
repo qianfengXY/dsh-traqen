@@ -33,7 +33,12 @@ def current_baseline(data, inputs, directory, cache, repo, executable):
     commit = data['source']['indexCommit']
     if commit != inputs['sourceCommit']:
         raise ValueError('Accepted feature source commit mismatch')
-    baseline = Path(tempfile.mkdtemp(prefix='baseline-current-', dir=directory))
+    # A projection already nests a hashed build below the workspace cache.
+    # A second baseline/archive context there exceeds Windows path limits.
+    # Keep the owned scratch baseline directly inside the SAME private cache.
+    baseline = Path(tempfile.mkdtemp(prefix='baseline-current-', dir=cache))
+    if baseline.is_symlink() or baseline.parent.resolve() != cache.resolve() or not baseline.name.startswith('baseline-current-'):
+        raise ValueError('Private baseline cache path required')
     source = baseline / 'snapshot'
     export_snapshot(repo, commit, source)
     output = baseline / 'index.json'

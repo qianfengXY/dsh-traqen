@@ -214,7 +214,7 @@ public final class Main {
         Path temporary = Files.createTempFile(output.getParent(), ".traqen-", ".json");
         try {
             Files.write(temporary, bytes);
-            try { Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            try { AtomicOutput.replace(temporary, output); }
             catch (AtomicMoveNotSupportedException e) { Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temporary); }
     }
