@@ -19,7 +19,7 @@ DSH 插件：把已提交的 Java 工程组织成 **业务功能 → 接口 → 
 - Git 的空设备在 Windows 为 `NUL`，POSIX 为 `/dev/null`；仍隔离系统／全局 Git 配置、禁用 hooks/fsmonitor、网络与 lazy fetch。**仅对用户明确选择／此前绑定的仓库根，给本次只读命令传 `-c safe.directory=<根路径>`**，不修改全局配置，不使用 `*`。后续导出仍借用对象库，在插件自有 bare 上下文禁用 filters／attributes，不执行语料脚本。Git 失败显示脱敏后的 stderr 首行；配置取值、URL 与认证内容不显示。
 - 本机路径仅在 Windows 按规范化分隔符与不区分大小写比较；图谱 ID、Git 文件路径和源码行号保持原值。CRLF 不改写。Windows 不可用名称、反斜杠／盘符逃逸及大小写冲突的归档会拒绝，不合并或覆盖源码。
 - 「选择工程文件夹」复用 DSH 官方 `workspace.picker`（列出已有工作区，宿主提供目录选择时也能添加）。菜单锚定实际点击按钮；无工厂、空工厂、工厂异常或失效工作区均有可见提示，可改填绝对路径再绑定。打开选择器／绑定本身不启动分析。
-- Windows 取消使用 `taskkill /PID <本任务子进程> /T /F`，不按程序名批量终止、不调用 shell；POSIX 仍终止自有进程组。这里只完成模拟分支、当前 macOS 与合成工程回归，真实 Windows 行为仍待真实 Windows 测试机验收；Windows ACL 不等同于 POSIX `0600` 权限。
+- Windows 取消使用 `taskkill /PID <本任务子进程> /T /F`，不按程序名批量终止、不调用 shell；POSIX 仍终止自有进程组。取消及权限行为依赖操作系统，安装后应在目标 Windows/DSH 环境核对；Windows ACL 不等同于 POSIX `0600` 权限。
 
 ## 从源码构建、测试和打包
 
@@ -77,7 +77,8 @@ npm run pack
 
 ## 已知局限与隐私边界
 
-- 仅 Java/Spring 静态分析，覆盖常见 Spring MVC、Repository/JPA、MyBatis 与测试源码关联；不运行被分析工程。
+- 仅 Java/Spring 静态分析，支持常见 Spring MVC、Repository/JPA 与测试源码关联；不运行被分析工程。
+- 支持 MyBatis-Plus（BaseMapper / IService / ServiceImpl / `@TableName`）与 `@Select` 等 Java 注解 SQL；**纯 XML Mapper 的 SQL 暂不解析，表关系会缺失**。
 - v0.1.1 增加 MyBatis-Plus `IService<T>` / `ServiceImpl<M,T>` 的有限源码先验：只为能证明实体及表的终结操作建立读写关系；链式 builder 工厂不算 I/O。缺失祖先不会连带屏蔽本类可精确证明的私有方法、注入字段调用。套件更新为 1.23.2，未解析调用使用完整表达式卡片；无功能树自动回退到接口图。
 - 反射、动态分派、运行时配置、隐式级联/事务行为等可能无法证明，不补造关系。自定义框架前缀/任务入口需要显式可核对规则，本包不附内部项目规则。
 - 测试线表示源码中的直接/间接关联，**不是运行时覆盖率**。
@@ -90,4 +91,4 @@ npm run pack
 
 ## English
 
-Traqen is a DSH plugin that connects Java business features, endpoints, methods, data access and static test evidence. It uses source-only analysis and optional, explicitly authorized DSH model calls for feature descriptions. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`, Node 24.9+, Python 3.10+, Git and Java 17+. Build with `npm run build`, test with `npm test`, and package with `npm run pack`. Install the extracted plugin directory through DSH's official local-path plugin installer. First-time analysis is never started just by opening a workspace. MIT for project-owned code; bundled dependencies retain their upstream licenses.
+Traqen is a DSH plugin that connects Java business features, endpoints, methods, data access and static test evidence. It uses source-only analysis and optional, explicitly authorized DSH model calls for feature descriptions. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`, Node `>=24.9.0`, Python 3.10+, Git and Java 17+. Build with `npm run build`, test with `npm test`, and package with `npm run pack`. Install the extracted plugin directory through DSH's official local-path plugin installer. First-time analysis is never started just by opening a workspace. MIT for project-owned code; bundled dependencies retain their upstream licenses.

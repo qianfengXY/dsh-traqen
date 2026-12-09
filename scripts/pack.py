@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 
@@ -35,6 +36,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     package = ROOT / 'plugins' / 'dsh-yuanwei'
+    for readme in (ROOT / 'README.md', package / 'README.md'):
+        subprocess.run([sys.executable, '-B', 'bin/render-release-readme.py',
+                        '--check', str(readme)], check=True, cwd=ROOT)
     manifest = json.loads((package / 'package.json').read_text())
     runtime = package / 'runtime'
     built = json.loads((runtime / 'manifest.json').read_text())

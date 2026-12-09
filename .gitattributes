@@ -4,3 +4,12 @@
 # Product-owned design-kit assets are SHA-256 pinned; preserve their exact bytes.
 # This never changes the line endings of any analyzed repository or corpus.
 /viewer/design_kit/** -text
+
+# Product-owned rendered README and its template require exact canonical LF bytes.
+# Packaging overlay only; never normalize analyzed repositories/corpora.
+/README.md -text
+/docs/release/README.md.in -text
+/bin/render-release-readme.py -text
+/tests/test_t85_release_readme.py -text
+/plugins/dsh-yuanwei/package.json -text
+/analyzer-java/src/test/java/io/traqen/javaindex/SourceRecordAccessorsTest.java -text

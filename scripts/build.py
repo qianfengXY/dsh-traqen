@@ -9,6 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 def main():
+    subprocess.run([sys.executable, '-B', 'bin/render-release-readme.py',
+                    '--check', 'README.md'], check=True, cwd=ROOT)
     java_home = os.environ.get('JAVA_HOME')
     java = str(Path(java_home.strip('"')) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')) if java_home else 'java'
     subprocess.run([java, '-version'], check=True, cwd=ROOT)
@@ -27,6 +29,8 @@ def main():
     package = ROOT / 'plugins' / 'dsh-yuanwei'
     for name in ['LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md']:
         shutil.copyfile(ROOT / name, package / name)
+    subprocess.run([sys.executable, '-B', 'bin/render-release-readme.py',
+                    '--check', str(package / 'README.md')], check=True, cwd=ROOT)
     source = ROOT / 'third_party_licenses'
     for file in source.rglob('*'):
         if file.is_file() and not file.is_symlink():

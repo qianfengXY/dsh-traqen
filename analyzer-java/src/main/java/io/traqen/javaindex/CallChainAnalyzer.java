@@ -776,7 +776,21 @@ public final class CallChainAnalyzer {
     private MethodInfo sourceMethod(ResolvedMethodDeclaration declaration) {
         try {
             Optional<Node> ast = declaration.toAst();
-            if (ast.isPresent() && ast.get() instanceof MethodDeclaration method) {
+            MethodDeclaration method = null;
+            if (ast.orElse(null) instanceof MethodDeclaration ordinary) method = ordinary;
+            else if (ast.orElse(null) instanceof RecordDeclaration record) {
+                // JavaParser exposes an implicit wrapper even when an explicit record
+                // accessor overrides it. Join only that exact, authorized declaration.
+                TypeInfo owner = types.get(declaration.declaringType().getQualifiedName());
+                if (owner == null || owner.duplicate || !(owner.ast instanceof RecordDeclaration)
+                        || record.getRange().isEmpty() || !record.getRange().equals(owner.ast.getRange())) return null;
+                Optional<Path> stored = record.findCompilationUnit().flatMap(CompilationUnit::getStorage)
+                        .map(CompilationUnit.Storage::getPath);
+                if (stored.isEmpty() || !stored.get().toAbsolutePath().normalize().equals(root.resolve(owner.file).normalize()))
+                    return null;
+                method = SourceRecordAccessors.explicit(declaration, record).orElse(null);
+            }
+            if (method != null) {
                 List<MethodInfo> found = locations.getOrDefault(location(declaration.declaringType().getQualifiedName(), method), List.of());
                 if (found.size() == 1) return found.get(0);
                 // Anonymous declaring names from the solver are not stable IDs. Join only an
@@ -888,7 +902,7 @@ public final class CallChainAnalyzer {
         for (int i = 0; i < a.getNoParams(); i++) if (!erased(a.getParamType(i)).equals(erased(b.getParamType(i)))) return false;
         return true;
     }
-    private static MethodUsage mostSpecific(List<MethodUsage> methods, ResolvedReferenceTypeDeclaration concrete) {
+    private MethodUsage mostSpecific(List<MethodUsage> methods, ResolvedReferenceTypeDeclaration concrete) {
         if (methods.isEmpty()) return null;
         Map<String, Integer> distance = new HashMap<>();
         ArrayDeque<ResolvedReferenceTypeDeclaration> q = new ArrayDeque<>();
@@ -904,7 +918,18 @@ public final class CallChainAnalyzer {
         }
         int minimum = methods.stream().mapToInt(m -> distance.getOrDefault(m.declaringType().getQualifiedName(), Integer.MAX_VALUE)).min().orElseThrow();
         List<MethodUsage> best = methods.stream().filter(m -> distance.getOrDefault(m.declaringType().getQualifiedName(), Integer.MAX_VALUE) == minimum).toList();
-        return best.size() == 1 ? best.get(0) : null;
+        if (best.size() == 1) return best.get(0);
+        // getAllMethods also retains both record-accessor wrappers. Equal distance
+        // is not ambiguity if every candidate joins the SAME real source method.
+        // Unknown/external methods or genuinely distinct declarations stay ambiguous.
+        MethodInfo canonical = null;
+        for (MethodUsage candidate : best) {
+            MethodInfo source = sourceMethod(candidate.getDeclaration());
+            if (source == null || source.type.duplicate
+                    || canonical != null && !canonical.locationKey().equals(source.locationKey())) return null;
+            canonical = source;
+        }
+        return canonical == null ? null : best.get(0);
     }
     private record Implementation(String className, MethodInfo method) { }
 
