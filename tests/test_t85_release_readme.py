@@ -5,6 +5,7 @@ Run: python3 -B -m unittest discover -s tests -p test_t85_release_readme.py -v
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -60,13 +61,13 @@ class ReleaseReadmeTest(unittest.TestCase):
         package.mkdir(parents=True)
         result = self.cli('--output', stage / 'README.md', source_root=mirror)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, b'README rendered\n')
+        self.assertEqual(result.stdout, b'README rendered' + os.linesep.encode('ascii'))
         # The audited public build copies the root README into the package.
         (package / 'README.md').write_bytes((stage / 'README.md').read_bytes())
         for path in (stage / 'README.md', package / 'README.md'):
             result = self.cli('--check', path, source_root=mirror)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, b'README check passed\n')
+            self.assertEqual(result.stdout, b'README check passed' + os.linesep.encode('ascii'))
             self.assertEqual(path.read_bytes(), readme.render_readme().encode('utf-8'))
         self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns)
                           for path in originals}, originals)
