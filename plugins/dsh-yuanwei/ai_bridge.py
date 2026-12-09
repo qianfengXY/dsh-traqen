@@ -4,7 +4,6 @@
 No model client, checkout code execution, config loader or corpus default lives
 here. All exported artifacts stay inside the explicit private cache root.
 """
-import argparse
 import hashlib
 import importlib
 import json
@@ -17,6 +16,8 @@ import tempfile
 
 from generate_plugin import add_project_paths, load_runtime
 from snapshot import git_environment, repository_options, repository_context
+from stage_events import StageWriteError
+from diagnostics import diagnostic_marker, DiagnosticArgumentParser
 
 MAX_INDEX = 64 * 1024 * 1024
 MAX_DOCUMENT = 256 * 1024
@@ -947,18 +948,20 @@ def write_html(plugin, index, snapshot, out, cache, html):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser()
+    parser = DiagnosticArgumentParser()
     parser.add_argument('command', choices=('prepare', 'render'))
     for flag in ('index', 'snapshot', 'out', 'cache-root', 'input', 'repo'):
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--features')
+    phase = 'AI_PREPARE'
     try:
         args = parser.parse_args(argv)
+        phase = 'AI_PREPARE' if args.command == 'prepare' else 'AI_RENDER'
         result = prepare(args) if args.command == 'prepare' else render(args)
         print(json.dumps(result, ensure_ascii=False))
         return 0
-    except Exception:
-        print('AI input or verification failed; no model/source/configuration contents are logged.', file=sys.stderr)
+    except Exception as error:
+        print(diagnostic_marker(error, 'STAGE_WRITE' if isinstance(error, StageWriteError) else phase), file=sys.stderr)
         return 2
 
 

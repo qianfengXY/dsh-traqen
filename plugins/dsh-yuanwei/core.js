@@ -1,5 +1,6 @@
 import {watchStages} from './stage-watch.js';
 import {ensurePrivateDirectory} from './private-cache.js';
+import {diagnosticMessage,parseDiagnostic} from './safe-diagnostics.js';
 import {nullDevice,samePath,gitReadOptions,gitErrorLine,detectPython,javaNames,windowsTreeKill} from './platform.js';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
@@ -14,6 +15,15 @@ export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql
 export const PREFIX = '/yuanwei/v1/';
 const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
+const OWNED_PYTHON_DIAGNOSTIC = Symbol('owned-python-diagnostic');
+const DIAGNOSTIC_BRIDGES = new Set(['analysis_bridge.py','ai_bridge.py']);
+async function admitsPythonDiagnostic(args) {
+  if (typeof args[0] !== 'string') return false;
+  const name = path.basename(args[0]);
+  if (!DIAGNOSTIC_BRIDGES.has(name) || !samePath(path.resolve(args[0]),path.join(PACKAGE,name))) return false;
+  try { return samePath(await fs.realpath(args[0]),path.join(await fs.realpath(PACKAGE),name)); }
+  catch { return false; }
+}
 export class SafeError extends Error {}
 export async function run(command, args, options = {}) {
   if (options.signal?.aborted) throw new SafeError('分析已取消');
@@ -23,7 +33,8 @@ export async function run(command, args, options = {}) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
     Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: nullDevice(), GIT_CONFIG_GLOBAL: nullDevice(), GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
     const isGit=/^git(?:\.exe)?$/i.test(path.basename(command));
-    const child = spawn(command, args, { cwd: options.cwd, env, stdio: ['ignore', 'pipe', isGit?'pipe':'ignore'], detached: grouped, windowsHide:true });
+    const diagnostic = options[OWNED_PYTHON_DIAGNOSTIC] === true;
+    const child = spawn(command, args, { cwd: options.cwd, env, stdio: ['ignore', 'pipe', isGit||diagnostic?'pipe':'ignore'], detached: grouped, windowsHide:true });
     const chunks = [], stderr = []; let length = 0, stderrBytes=0, failure = null, escalation, treeRequested=false;
     child.stderr?.on('data',data=>{if(stderrBytes<2048){stderr.push(data.subarray(0,2048-stderrBytes));stderrBytes+=data.length;}});
     const kill = signal => { try { if (grouped && Number.isSafeInteger(child.pid) && child.pid > 1) process.kill(-child.pid, signal); else if(!grouped&&Number.isSafeInteger(child.pid)&&child.pid>1&&!treeRequested){treeRequested=true;const spec=windowsTreeKill(child.pid);const killer=spawn(spec.command,spec.args,{stdio:'ignore',windowsHide:true});killer.on('error',()=>{try{child.kill(signal);}catch{}});} else if(child.exitCode===null)child.kill(signal); } catch { /* already exited */ } };
@@ -35,7 +46,18 @@ export async function run(command, args, options = {}) {
     if (options.signal?.aborted) abort();
     child.stdout.on('data', data => { length += data.length; if (length > (options.limit ?? 8 * 1024 * 1024)) stop('分析输出超过限制'); else if (!failure) chunks.push(data); });
     child.on('error', () => { cleanup(); kill('SIGKILL'); reject(new SafeError(`无法启动 ${path.basename(command)}`)); });
-    child.on('close', code => { cleanup(); if (failure) { kill('SIGKILL'); reject(new SafeError(failure)); } else if (code !== 0) reject(new SafeError(isGit?`git 执行失败 (${code})：${gitErrorLine(Buffer.concat(stderr).toString('utf8'))}`:`${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`)); else resolve(Buffer.concat(chunks)); });
+    child.on('close', code => {
+      cleanup();
+      if (failure) { kill('SIGKILL'); reject(new SafeError(failure)); }
+      else if (code !== 0) {
+        const text = Buffer.concat(stderr).toString('utf8');
+        const parsed = diagnostic ? parseDiagnostic(text) : null;
+        const message = isGit ? `git 执行失败 (${code})：${gitErrorLine(text)}`
+          : diagnostic ? `${diagnosticMessage(text)}（诊断：${parsed?.phase??'INTERNAL'}/${parsed?.code??'INTERNAL_FAILURE'}；退出码 ${code}）`
+          : `${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`;
+        reject(new SafeError(message));
+      } else resolve(Buffer.concat(chunks));
+    });
   });
 }
 // Resolve only .git markers, never repository configuration or build-file contents.
@@ -53,7 +75,7 @@ export async function git(root, ...args) { const repository = await repositoryRo
 let pythonSpec;
 // The JSON byte protocol must not depend on Windows' ANSI pipe encoding.
 // Enable UTF-8 for this owned child only; never change the user's OS locale.
-export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;return run(spec.command,[...spec.args,'-X','utf8',...args],options);}
+export async function runPython(args,options={}){if(!pythonSpec)pythonSpec=detectPython({runner:run,signal:options.signal}).catch(error=>{pythonSpec=undefined;throw new SafeError(error.message);});const spec=await pythonSpec;const diagnostic=await admitsPythonDiagnostic(args);return run(spec.command,[...spec.args,'-X','utf8',...args],{...options,[OWNED_PYTHON_DIAGNOSTIC]:diagnostic});}
 const exists = async p => { try { await fs.access(p); return true; } catch { return false; } };
 const BUILD_FILES = new Set(['pom.xml','build.gradle','build.gradle.kts','settings.gradle','settings.gradle.kts']);
 const STANDARD_JAVA = /(^|\/)src\/(main|test)\/java\/.+\.java$/;

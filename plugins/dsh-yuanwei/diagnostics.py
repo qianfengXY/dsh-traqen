@@ -1,0 +1,81 @@
+"""Fixed-enum, ASCII diagnostics; never serialize exceptions or their context.
+
+Public interface: diagnostic_marker(error, phase) -> str. Print the returned
+single line to the existing private bridge stderr channel; do not append the
+exception, traceback, arguments, source, environment or configuration.
+"""
+import argparse
+import errno
+import json
+import subprocess
+
+
+class DiagnosticArgumentParser(argparse.ArgumentParser):
+    """Bridge argument errors use the same value-free protocol, not raw usage."""
+    def error(self, _message):
+        raise ValueError('Invalid bridge arguments')
+
+
+MARKER_PREFIX = 'YUANWEI_DIAGNOSTIC_V1:'
+PHASES = frozenset(('CODE_VERIFY', 'CODE_RENDER', 'AI_PREPARE', 'AI_RENDER',
+                    'SNAPSHOT', 'FILE_FACTS', 'STAGE_WRITE', 'INTERNAL'))
+CODES = frozenset(('CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING',
+                   'STORAGE_FULL', 'INPUT_INVALID', 'ENCODING_FAILED',
+                   'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED', 'IO_FAILED',
+                   'INTERNAL_FAILURE'))
+
+_WINERROR_CODES = {5: 'CACHE_ACCESS_DENIED', 32: 'CACHE_SHARING_BUSY',
+                   33: 'CACHE_SHARING_BUSY', 2: 'ARTIFACT_MISSING',
+                   3: 'ARTIFACT_MISSING', 39: 'STORAGE_FULL', 112: 'STORAGE_FULL',
+                   87: 'INPUT_INVALID', 1113: 'ENCODING_FAILED'}
+_ERRNO_CODES = {errno.EACCES: 'CACHE_ACCESS_DENIED', errno.EPERM: 'CACHE_ACCESS_DENIED',
+                errno.ENOENT: 'ARTIFACT_MISSING', errno.ENOTDIR: 'ARTIFACT_MISSING',
+                errno.ENOSPC: 'STORAGE_FULL', errno.EINVAL: 'INPUT_INVALID',
+                errno.EILSEQ: 'ENCODING_FAILED'}
+if hasattr(errno, 'EDQUOT'):
+    _ERRNO_CODES[errno.EDQUOT] = 'STORAGE_FULL'
+
+
+def _number(error, attribute):
+    # Only numeric OS fields influence the result. A hostile/custom field must
+    # neither escape into the protocol nor break reporting of the first error.
+    try:
+        value = getattr(error, attribute, None)
+    except Exception:
+        return None
+    return value if type(value) is int else None
+
+
+def _code(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return 'SUBPROCESS_TIMEOUT'
+    if isinstance(error, subprocess.CalledProcessError):
+        return 'SUBPROCESS_FAILED'
+    if isinstance(error, UnicodeError):
+        return 'ENCODING_FAILED'
+    if isinstance(error, OSError):
+        code = _WINERROR_CODES.get(_number(error, 'winerror'))
+        if code is not None:
+            return code
+        code = _ERRNO_CODES.get(_number(error, 'errno'))
+        if code is not None:
+            return code
+        if isinstance(error, PermissionError):
+            return 'CACHE_ACCESS_DENIED'
+        if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            return 'ARTIFACT_MISSING'
+        return 'IO_FAILED'
+    if isinstance(error, (ValueError, TypeError)):
+        return 'INPUT_INVALID'
+    return 'INTERNAL_FAILURE'
+
+
+def diagnostic_marker(error, phase):
+    """Return one canonical ASCII marker containing only three fixed fields.
+
+    WinError 5 means access denied, not necessarily a transient sharing conflict.
+    Unknown phases and failures deliberately map to fixed INTERNAL values.
+    """
+    safe_phase = phase if type(phase) is str and phase in PHASES else 'INTERNAL'
+    value = {'version': 1, 'phase': safe_phase, 'code': _code(error)}
+    return MARKER_PREFIX + json.dumps(value, ensure_ascii=True, separators=(',', ':'))

@@ -4,7 +4,6 @@
 Accepted AI files/locks are immutable inputs. Only WorkspaceEngine commits
 pointers; a rejected candidate never becomes the accepted-tree fallback.
 """
-import argparse
 import json
 import sys
 import hashlib
@@ -12,7 +11,8 @@ from pathlib import Path
 
 import ai_bridge as ai
 from generate_plugin import add_project_paths
-from stage_events import stage, measure
+from stage_events import stage, measure, StageWriteError
+from diagnostics import diagnostic_marker, DiagnosticArgumentParser
 from partial_features import pending_status
 
 
@@ -142,17 +142,19 @@ def render(args):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = DiagnosticArgumentParser()
     parser.add_argument('command', choices=('verify', 'render'))
     parser.add_argument('--mode', choices=('auto', 'code', 'reuse', 'draft','partial-update'), default='auto')
     for flag in ('index', 'snapshot', 'out', 'cache-root', 'repo'):
         parser.add_argument('--' + flag, required=True)
+    phase = 'CODE_VERIFY'
     try:
         args = parser.parse_args()
+        phase = 'CODE_VERIFY' if args.command == 'verify' else 'CODE_RENDER'
         print(json.dumps(verify(args) if args.command == 'verify' else render(args), ensure_ascii=False))
         return 0
-    except Exception:
-        print('Analysis verification/render failed; no model/source/configuration contents are logged.', file=sys.stderr)
+    except Exception as error:
+        print(diagnostic_marker(error, 'STAGE_WRITE' if isinstance(error, StageWriteError) else phase), file=sys.stderr)
         return 2
 
 
