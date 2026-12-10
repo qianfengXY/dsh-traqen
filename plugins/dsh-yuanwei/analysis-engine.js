@@ -4,6 +4,7 @@ import {scopedAnalysis} from './pending-projection.js';
 import {preferenceValue,viewerPreferences} from './view-preferences.js';
 import {summarizeFailureCalls} from './failure-audit.js';
 import {ensurePrivateDirectory} from './private-cache.js';
+import {cleanProjectWarnings} from './project-boundaries.js';
 import { watch, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
@@ -266,6 +267,7 @@ export class WorkspaceEngine {
   }
   start(state, { selection, plan, manual = false } = {}) {
     if (state.running || !this.live(state) || !state.root) return;
+    const retryProjectWarnings = plan?.retryFailed ? cleanProjectWarnings(state.analysis?.projectWarnings) : null;
     state.autoPending = false; state.queuedCommit=null;
     let updateSelection=plan?.autoFeatureUpdate?selection:undefined; if(plan?.autoFeatureUpdate)selection=undefined;
     const pointerPath = path.join(state.cache, 'last-good.json');
@@ -319,7 +321,9 @@ export class WorkspaceEngine {
       state.analysis.issues = Array.isArray(verified?.issues) ? verified.issues : [];
       if (verified?.summary) state.analysis.featureSummary = verified.summary;
       state.analysis.featureErrorCount = verified?.errorCount ?? 0; state.analysis.featurePendingCount = verified?.pendingCount ?? 0;
-      state.analysis.pendingFeatures = verified?.pendingFeatures ?? []; state.analysis.unassignedEntries = verified?.unassignedEntries ?? []; state.analysis.newEntryCount=verified?.newEntryCount??0;state.analysis.sourceChanged=verified?.sourceChanged===true;
+      state.analysis.pendingFeatures = verified?.pendingFeatures ?? [];
+      state.analysis.unassignedEntries = verified?.unassignedEntries ?? null; state.analysis.unassignedEntryCount = verified?.unassignedEntryCount ?? null;
+      state.analysis.newEntryCount=verified?.newEntryCount??0;state.analysis.sourceChanged=verified?.sourceChanged===true;
       emitProgress({incremental:{pendingFeatures:state.analysis.featurePendingCount,ownPendingFeatures:verified?.summary?.ownPending??null,descendantPendingFeatures:verified?.summary?.descendantPending??null,newEntries:state.analysis.newEntryCount}});
       if (state.analysis.stage === 'verify' && state.analysis.usageCalls?.length) {
         state.analysis.usageCalls = state.analysis.usageCalls.map((call, index, calls) => index === calls.length - 1 ? { ...call, verification: verified?.ok === false ? 'failed' : 'passed' } : call);
@@ -329,11 +333,13 @@ export class WorkspaceEngine {
     state.task = (async () => {
       try {
         plan ??= await this.featurePlan(state); guard(); state.analysis.hasFeatureTree = plan.hasFeatureTree === true; state.analysis.autoFeatureUpdate = plan.autoFeatureUpdate === true; state.analysis.progress.model.requested = !!selection || plan.autoFeatureUpdate === true;
-        let result=plan?.retryFailed?await fork({buildId:state.buildId,computation:{path:'reused-verified-code',reason:'same-commit-failed-group-retry',elapsedMs:0}}):await this.build(args);
+        let result=plan?.retryFailed?await fork({buildId:state.buildId,projectWarnings:retryProjectWarnings,computation:{path:'reused-verified-code',reason:'same-commit-failed-group-retry',elapsedMs:0}}):await this.build(args);
         if(plan?.retryFailed){emitProgress({scale:plan.retryScale,incremental:{changedJavaFiles:0,affectedMethods:0}});for(const id of ['parse-registration','symbol-linking','entry-data'])emitProgress({stage:id,state:'done',reused:true});} guard(); state.analysis.computation = result.computation ?? { path: args.experimentalEngine ? 'experimental-shadow' : 'full', elapsedMs: this.now() - startedAt };
+        state.analysis.projectWarnings = result.projectWarnings ?? null;
         // Deterministic code verification+HTML are part of parse, before any paid request.
         const code = await this.verify({ ...args, mode: 'code' }, result); guard();
         if (code?.ok === false) throw new SafeError('源码图核对失败；未发布无效结果');
+        takeIssues(code);
         await this.render({ ...args, mode: 'code' }, result); guard(); await publishResult(result);
         stage('ai');
         if (plan.existingTree&&!(plan.retryFailed&&plan.featureMode==='update')) {

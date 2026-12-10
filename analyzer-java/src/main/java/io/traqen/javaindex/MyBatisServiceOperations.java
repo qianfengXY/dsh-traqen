@@ -9,35 +9,28 @@ import static io.traqen.javaindex.IndexDocument.object;
 
 /** Call-site service contracts. A builder factory alone is NOT a database operation. */
 final class MyBatisServiceOperations {
-    static final String SERVICE="com.baomidou.mybatisplus.extension.service.IService";
-    static final String IMPL="com.baomidou.mybatisplus.extension.service.impl.ServiceImpl";
-    static final String QUERY="com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper";
-    static final String UPDATE="com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper";
-    private static final Set<String> PROVIDERS=Set.of(SERVICE,IMPL,QUERY,UPDATE);
-    private static final Set<String> READ=Set.of("getById","getOne","getMap","getObj","list","listByIds","listByMap","listMaps","listObjs","page","pageMaps","count");
-    private static final Set<String> WRITE=Set.of("save","saveBatch","saveOrUpdate","saveOrUpdateBatch","removeById","removeByIds","removeByMap","remove","updateById","updateBatchById","update");
+
     record Site(String caller,String file,MethodDeclaration method,MethodCallExpr call,ResolvedReferenceType receiver,ResolvedMethodDeclaration declaration) { }
     private MyBatisServiceOperations() { }
-    static boolean provider(String name) { return PROVIDERS.contains(name); }
+    static boolean provider(String name) { return MyBatisServiceContract.provider(name); }
     static void enrich(Map<String,Object> document,DataOperationAdapter.Context context,List<Site> sites) {
         List<Map<String,Object>> nodes=maps(document.get("nodes")), edges=maps(document.get("edges"));
         List<Map<String,Object>> diagnostics=maps(document.get("diagnostics"));
         Map<String,Map<String,Object>> byId=new TreeMap<>();for(var node:nodes)byId.put((String)node.get("id"),node);
         for(Site site:sites) {
             String name=site.call().getNameAsString();
-            if(!READ.contains(name)&&!WRITE.contains(name)&&!Set.of("one","exists").contains(name))continue;
+            ResolvedMethodDeclaration declaration=site.declaration();
+            Optional<MyBatisServiceContract.Operation> contract=MyBatisServiceContract.operation(declaration);
+            if(contract.isEmpty())continue;
             List<ResolvedReferenceType> ancestry=new ArrayList<>();ancestry.add(site.receiver());
             try{ancestry.addAll(site.receiver().getAllAncestors());}catch(RuntimeException|StackOverflowError failure){continue;}
-            List<ResolvedReferenceType> bases=ancestry.stream().filter(t->PROVIDERS.contains(t.getQualifiedName())).toList();
+            List<ResolvedReferenceType> bases=ancestry.stream().filter(t->provider(t.getQualifiedName())).toList();
             if(bases.isEmpty())continue;
-            ResolvedMethodDeclaration declaration=site.declaration();
             String declaredBy=declaration.declaringType().getQualifiedName();
-            if(!PROVIDERS.contains(declaredBy))continue; // A project override owns its own body.
-            if(Set.of("one","exists").contains(name)&&!QUERY.equals(declaredBy))continue;
             SortedSet<String> entities=new TreeSet<>();
             for(var base:bases) {
                 List<ResolvedType> values=base.typeParametersValues();
-                int position=IMPL.equals(base.getQualifiedName())?1:0;
+                int position=MyBatisServiceContract.entityParameter(base.getQualifiedName());
                 if(values.size()>position&&values.get(position).isReferenceType())entities.add(values.get(position).asReferenceType().getQualifiedName());
             }
             DataOperationAdapter.Source source=entities.size()==1?context.sources().get(entities.first()):null;
@@ -47,9 +40,7 @@ final class MyBatisServiceOperations {
                 diagnostics.add(object("code","CALL_UNRESOLVED","message","Service entity/table could not be proven; no data access is inferred.","reason","SERVICE_ENTITY_OR_TABLE_UNRESOLVED","expression",site.receiver().getQualifiedName()+"."+name+"(…)","evidence",at));
                 continue;
             }
-            boolean read=READ.contains(name)||Set.of("one","exists").contains(name);
-            String operation=read?"read":"write",verb=read?(name.equals("count")?"count":name.equals("exists")?"exists":"select")
-                    :name.startsWith("remove")?"delete":name.startsWith("update")?"update":name.startsWith("saveOrUpdate")?"upsert":"insert";
+            String operation=contract.get().operation(),verb=contract.get().verb();
             List<String> params=new ArrayList<>();
             for(int i=0;i<declaration.getNumberOfParams();i++) {
                 try{ResolvedType p=declaration.getParam(i).getType();params.add(p.isTypeVariable()?source.name():p.describe());}

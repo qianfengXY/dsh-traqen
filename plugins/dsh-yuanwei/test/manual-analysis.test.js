@@ -42,6 +42,23 @@ async function fixture(t, overrides = {}) {
   return { engine, state, workspace, events, root, cacheRoot, commit, seed, unchanged, settle, advance: ms => { tick += ms; }, gate: () => { const gate = deferred(); releases.push(gate.resolve); return gate; } };
 }
 
+test('T87 code-only publication records its actual unassigned count without a feature tree',async t=>{
+ const h=await fixture(t);h.engine.verify=async()=>({ok:true,unassignedEntries:['http:GET /one'],unassignedEntryCount:1});h.engine.ai.draft=async()=>{throw Error('must not call model');};h.engine.start(h.state);await h.settle();assert.equal(h.state.analysis.unassignedEntryCount,1);assert.equal(h.engine.getRuns(h.state).runs[0].after.unassignedEntries,1);assert.equal(h.engine.getRuns(h.state).runs[0].before.unassignedEntries,null);
+});
+
+test('T87 retained unassigned entry reaches status and new history without enabling paid work',async t=>{
+ const h=await fixture(t);await h.seed(true);const entry='http:GET /admin/test';let selected=0,paid=0;
+ h.state.analysis={...h.state.analysis,featureSummary:{total:74,verified:74,ownPending:0,descendantPending:0},featurePendingCount:0,newEntryCount:0,unassignedEntries:[entry],unassignedEntryCount:1};
+ h.engine.verify=async args=>({ok:true,hasAI:args.mode!=='code',summary:{total:74,verified:74,ownPending:0,descendantPending:0},pendingCount:0,pendingFeatures:[],newEntryCount:0,sourceChanged:false,unassignedEntries:args.mode==='code'?['a','b','c']:[entry],unassignedEntryCount:args.mode==='code'?3:1});
+ const noSelection=()=>{selected++;throw Error('must not select a model for retained unassigned entry');};h.engine.selectModel=noSelection;h.engine.ai.draft=async()=>{paid++;throw Error('must not call draft');};h.engine.ai.updatePending=async()=>{paid++;throw Error('must not call update');};
+ const preview=await h.engine.preview(h.state,noSelection);assert.equal(preview.willCallModel,false);assert.equal(preview.incrementalPlan.newEntries,0);await h.engine.analyze(h.state,noSelection,preview.confirmation);await h.settle();
+ assert.equal(h.engine.status(h.state).analysis.unassignedEntryCount,1);assert.deepEqual(h.engine.status(h.state).analysis.unassignedEntries,[entry]);assert.equal(h.engine.status(h.state).analysis.newEntryCount,0);
+ let records=h.engine.getRuns(h.state).runs;assert.equal(records[0].before.unassignedEntries,1);assert.equal(records[0].after.unassignedEntries,1);
+ await assert.rejects(h.engine.preview(h.state,noSelection,'update'),/没有可更新/);
+ await h.engine.savePreferences(h.state,{autoIncrementalUpdate:true});await h.commit();await h.engine.reconcile(h.state);await h.settle();
+ records=h.engine.getRuns(h.state).runs;assert.equal(records.length,2);assert.equal(records[1].after.unassignedEntries,1);assert.equal(h.state.analysis.unassignedEntryCount,1);assert.equal(h.state.analysis.newEntryCount,0);assert.equal(selected,0);assert.equal(paid,0);
+});
+
 test('T75 reload with historical pending work does not auto-run and read-only status reveals six failures',async t=>{
  const h=await fixture(t);await h.seed(true);await h.engine.savePreferences(h.state,{autoIncrementalUpdate:true});
  const analysis={runId:'historical-run',state:'ready',startedAt:1,finishedAt:2,featurePendingCount:8,newEntryCount:1,usage:{inputTokens:30211,outputTokens:17853},usageCalls:Array.from({length:6},()=>({state:'failed'})),progress:{percent:100,groups:Array.from({length:6},()=>({status:'failed'}))}};
@@ -314,9 +331,11 @@ test('T67 verified partial HTML survives cancellation and restores from persiste
  let work=0;const reopened=new WorkspaceEngine({cacheRoot:h.cacheRoot,build:async()=>{work++;throw Error('must not run');}});await reopened.init();t.after(()=>reopened.dispose());const restored=await reopened.ensure(h.workspace);assert.equal(restored.analysis.progress.restored,true);assert.equal(restored.analysis.progress.groups[0].status,'passed');assert.equal(work,0);
 });
 test('T67 failed-only confirmation binds the prior run and reuses code while passing only failed group IDs',async t=>{
- const h=await fixture(t);await h.seed(true);h.state.analysis={runId:'previous',state:'ready',progress:{runId:'previous',commit:h.state.desiredCommit,groupMode:'grouped',scale:{javaFiles:1},groups:[{id:'good',status:'passed'},{id:'failed',status:'failed'}]}};
+ const h=await fixture(t);await h.seed(true);h.state.analysis={runId:'previous',state:'ready',projectWarnings:[{code:'XML_SQL_NOT_PARSED',count:1,message:'SYNTHETIC_NOT_ALLOWED'}],progress:{runId:'previous',commit:h.state.desiredCommit,groupMode:'grouped',scale:{javaFiles:1},groups:[{id:'good',status:'passed'},{id:'failed',status:'failed'}]}};
  let actual;h.engine.ai.draft=async(state,result,_selection,options)=>{actual=options.onlyGroupIds;return{version:1,root:h.root,buildId:result.buildId,sourceCommit:state.desiredCommit};};
  const preview=await h.engine.preview(h.state,()=>selection,'retry');assert.equal(preview.retryFailed,true);assert.equal(preview.confirmation.retryOfRunId,'previous');await h.engine.analyze(h.state,()=>selection,preview.confirmation);await h.settle();assert.deepEqual(actual,['failed']);assert.equal(h.events.filter(v=>v==='parse').length,0);assert.equal(h.state.analysis.computation.path,'reused-verified-code');
+ assert.equal(h.state.analysis.projectWarnings[0].code,'XML_SQL_NOT_PARSED');assert.doesNotMatch(JSON.stringify(h.state.analysis.projectWarnings),/SYNTHETIC_NOT_ALLOWED/);
+ assert.deepEqual(h.engine.getRuns(h.state).runs[0].projectWarnings,h.state.analysis.projectWarnings);
 });
 
 

@@ -84,6 +84,11 @@ TEMPLATE = r'''<!doctype html>
   const nodes = index.nodes || [];
   const edges = index.edges || [];
   const diagnostics = index.diagnostics || [];
+  function t87ProjectBoundaryNotice(){
+    const messages={XML_SQL_NOT_PARSED:'该工程使用 XML Mapper，SQL 暂不解析，表关系缺失。',CONTROLLER_PARENT_UNRESOLVED:'控制器父接口/父类不在本次可分析源码中；继承路由可能来自构建生成代码或外部依赖，静态分析无法识别其路由。'};
+    const codes=Object.keys(messages).filter(code=>diagnostics.some(d=>d.code===code));
+    return codes.length?'<aside class="notice" role="note" data-t87-project-boundaries><strong>项目级静态分析边界</strong>'+codes.map(code=>'<p data-boundary-code="'+code+'">'+escape(messages[code])+' <a href="#diagnostics">查看诊断 ↗</a></p>').join('')+'</aside>':'';
+  }
   const byID = new Map(nodes.map(node => [node.id, node]));
   const entryNodes = nodes.filter(node => node.kind === 'entrypoint');
   const methodNodes = nodes.filter(node => ['symbol','data_operation'].includes(node.kind));

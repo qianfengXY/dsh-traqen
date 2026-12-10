@@ -13,3 +13,18 @@
 /tests/test_t85_release_readme.py -text
 /plugins/dsh-yuanwei/package.json -text
 /analyzer-java/src/test/java/io/traqen/javaindex/SourceRecordAccessorsTest.java -text
+# T87 fresh-CI source-SHA trace inputs: bounded product-owned bytes, never corpus data.
+/analyzer-java/src/test/java/io/traqen/javaindex/MyBatisServiceContractTest.java -text
+/analyzer-java/src/test/java/io/traqen/javaindex/MyBatisServiceOperationsTest.java -text
+/analyzer-java/src/test/java/io/traqen/javaindex/XmlMapperDiagnosticsTest.java -text
+/analyzer-java/src/test/java/io/traqen/javaindex/ProjectBoundaryDiagnosticsTest.java -text
+/plugins/dsh-yuanwei/test/xml_mapper_metadata_test.py -text
+/tests/test_t87_entry_assignment.py -text
+/viewer/tests/test_t87_project_boundaries.py -text
+/viewer/tests/test_diagnostics_readable.py -text
+/viewer/tests/test_t58c_analysis_bridge.py -text
+/bin/build-progress-client.py -text
+/viewer/analysis_progress.js -text
+/plugins/dsh-yuanwei/client.js -text
+/plugins/dsh-yuanwei/xml_mapper_metadata.py -text
+/plugins/dsh-yuanwei/project-boundaries.js -text

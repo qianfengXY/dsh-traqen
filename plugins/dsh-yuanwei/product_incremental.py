@@ -80,6 +80,7 @@ class PluginEngine(Engine):
     def key(self):
         return digest({'engine': VERSION, 'host': 't84-java-only-project-scope-v1', 'projectSubdir':self.project_prefix, 'jar': digest((RUNTIME / 'traqen-java.jar').read_bytes()),
                        'contract': digest((RUNTIME / 'contract/traqen-index.schema.json').read_bytes()), 'options': self.options,
+                       'xmlMetadata': digest((PACKAGE / 'xml_mapper_metadata.py').read_bytes()),
                        'sourceRules': digest((Path(__file__).parent / 'source-rules.json').read_bytes()) if '--rules' in self.options else None})
 
     def _snapshot(self, commit, target):
@@ -89,8 +90,14 @@ class PluginEngine(Engine):
         snapshot(self.project, commit, target)
 
     def _run(self, arguments):
-        if self.progress and arguments and arguments[0]=='index':
-            arguments=[*arguments,'--progress-out',str(self.progress)]
+        if arguments and arguments[0] == 'index':
+            from xml_mapper_metadata import write_metadata
+            commit = arguments[arguments.index('--archive-commit') + 1]
+            metadata = Path(arguments[arguments.index('--out') + 1]).parent / 'project-metadata.json'
+            write_metadata(self.project, commit, metadata)
+            arguments = [*arguments, '--project-metadata', str(metadata)]
+            if self.progress:
+                arguments = [*arguments, '--progress-out', str(self.progress)]
         java_run(self.java, arguments, self.cache.parent)
 
 

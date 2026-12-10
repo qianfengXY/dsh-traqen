@@ -19,6 +19,10 @@ final class FrameworkInference {
     static List<String> install(CombinedTypeSolver solver) {
         var models = new LinkedHashMap<String, String>();
         models.put("com.baomidou.mybatisplus.annotation.TableName", "public @interface TableName { String value() default \"\"; }");
+        // Official AR ancestry only: complete entity type context, never infer AR SQL/CRUD.
+        models.put("com.baomidou.mybatisplus.extension.activerecord.AbstractModel", "public abstract class AbstractModel<T extends AbstractModel<?>> implements java.io.Serializable {}");
+        for (String pkg : List.of("com.baomidou.mybatisplus.extension.activerecord", "com.baomidou.mybatisplus.spring.activerecord"))
+            models.put(pkg + ".Model", "public abstract class Model<T extends Model<?>> extends com.baomidou.mybatisplus.extension.activerecord.AbstractModel<T> {}");
         models.put("com.baomidou.mybatisplus.core.conditions.Wrapper", "public interface Wrapper<T> {}");
         models.put("com.baomidou.mybatisplus.core.toolkit.support.SFunction", "public interface SFunction<T,R> extends java.util.function.Function<T,R>, java.io.Serializable {}");
         models.put("com.baomidou.mybatisplus.core.mapper.BaseMapper", """
@@ -48,55 +52,17 @@ final class FrameworkInference {
         models.put("com.github.yulichang.base.MPJBaseMapper", "public interface MPJBaseMapper<T> extends com.baomidou.mybatisplus.core.mapper.BaseMapper<T> {}");
         models.put("com.baomidou.mybatisplus.core.metadata.IPage", "public interface IPage<T> { java.util.List<T> getRecords(); }");
         models.put("com.baomidou.mybatisplus.extension.plugins.pagination.Page", "public class Page<T> implements com.baomidou.mybatisplus.core.metadata.IPage<T> { public Page(long current,long size){} public java.util.List<T> getRecords(){return null;} }");
-        models.put("com.baomidou.mybatisplus.extension.service.IService", """
-                public interface IService<T> {
-                  boolean save(T entity);
-                  boolean saveBatch(java.util.Collection<T> entities);
-                  boolean saveBatch(java.util.Collection<T> entities,int batchSize);
-                  boolean saveOrUpdate(T entity);
-                  boolean saveOrUpdateBatch(java.util.Collection<T> entities);
-                  boolean saveOrUpdateBatch(java.util.Collection<T> entities,int batchSize);
-                  boolean removeById(java.io.Serializable id);
-                  boolean removeByIds(java.util.Collection<?> ids);
-                  boolean removeByMap(java.util.Map<String,Object> values);
-                  boolean remove(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  boolean updateById(T entity);
-                  boolean updateBatchById(java.util.Collection<T> entities);
-                  boolean updateBatchById(java.util.Collection<T> entities,int batchSize);
-                  boolean update(T entity,com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  boolean update(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  T getById(java.io.Serializable id);
-                  T getOne(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  T getOne(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper,boolean throwEx);
-                  java.util.Map<String,Object> getMap(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  java.util.List<T> list();
-                  java.util.List<T> list(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  java.util.List<T> listByIds(java.util.Collection<?> ids);
-                  java.util.List<T> listByMap(java.util.Map<String,Object> values);
-                  java.util.List<java.util.Map<String,Object>> listMaps();
-                  java.util.List<java.util.Map<String,Object>> listMaps(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  java.util.List<Object> listObjs();
-                  java.util.List<Object> listObjs(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  long count();
-                  long count(com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  <E extends com.baomidou.mybatisplus.core.metadata.IPage<T>> E page(E page);
-                  <E extends com.baomidou.mybatisplus.core.metadata.IPage<T>> E page(E page,com.baomidou.mybatisplus.core.conditions.Wrapper<T> wrapper);
-                  com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper<T> lambdaQuery();
-                  com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper<T> lambdaUpdate();
-                }
-                """);
-        models.put("com.baomidou.mybatisplus.extension.service.impl.ServiceImpl", """
-                public abstract class ServiceImpl<M extends com.baomidou.mybatisplus.core.mapper.BaseMapper<T>,T>
-                    implements com.baomidou.mybatisplus.extension.service.IService<T> {
-                  protected M baseMapper;
-                  public M getBaseMapper(){return baseMapper;}
-                }
-                """);
+        MyBatisServiceContract.addModels(models);
         models.put("com.baomidou.mybatisplus.core.conditions.query.QueryWrapper", "public class QueryWrapper<T> implements com.baomidou.mybatisplus.core.conditions.Wrapper<T> { public com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<T> lambda(){return null;} public QueryWrapper<T> eq(String field,Object value){return this;} }");
         models.put("com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper", lambdaWrapper("LambdaQueryWrapper", ""));
         models.put("com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper", lambdaWrapper("LambdaUpdateWrapper", ""));
-        models.put("com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper", lambdaWrapper("LambdaQueryChainWrapper", "public T one(){return null;} public java.util.List<T> list(){return null;} public long count(){return 0;} public boolean exists(){return false;} public <E extends com.baomidou.mybatisplus.core.metadata.IPage<T>> E page(E page){return page;}"));
-        models.put("com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper", lambdaWrapper("LambdaUpdateChainWrapper", "public boolean update(){return false;} public boolean update(T entity){return false;} public boolean remove(){return false;}"));
+        models.put(MyBatisServiceContract.LAMBDA_QUERY, lambdaWrapper("LambdaQueryChainWrapper", MyBatisServiceContract.queryTerminals()));
+        models.put(MyBatisServiceContract.LAMBDA_UPDATE, lambdaWrapper("LambdaUpdateChainWrapper", MyBatisServiceContract.updateTerminals()));
+        models.put(MyBatisServiceContract.QUERY, wrapper("QueryChainWrapper", MyBatisServiceContract.queryTerminals(), "String"));
+        models.put(MyBatisServiceContract.UPDATE, wrapper("UpdateChainWrapper", MyBatisServiceContract.updateTerminals(), "String"));
+        // Java service factories can return these types even when no Kotlin source is scanned.
+        models.put(MyBatisServiceContract.KT_QUERY, "public class KtQueryChainWrapper<T> {" + MyBatisServiceContract.queryTerminals() + "}");
+        models.put(MyBatisServiceContract.KT_UPDATE, "public class KtUpdateChainWrapper<T> {" + MyBatisServiceContract.updateTerminals() + "}");
         var memory = new MemoryTypeSolver();
         var parser = new JavaParser(new ParserConfiguration().setSymbolResolver(new JavaSymbolSolver(solver)));
         List<String> supplied = new ArrayList<>();
@@ -119,14 +85,17 @@ final class FrameworkInference {
         return List.copyOf(supplied);
     }
     private static String lambdaWrapper(String name, String terminals) {
+        return wrapper(name, terminals, "com.baomidou.mybatisplus.core.toolkit.support.SFunction<T,?>");
+    }
+    private static String wrapper(String name, String terminals, String columnType) {
         StringBuilder text = new StringBuilder("public class " + name + "<T> implements com.baomidou.mybatisplus.core.conditions.Wrapper<T> {");
         for (String method : List.of("eq", "ne", "gt", "ge", "lt", "le", "like", "set")) {
-            String params = "com.baomidou.mybatisplus.core.toolkit.support.SFunction<T,?> field,Object value";
+            String params = columnType + " field,Object value";
             text.append("public ").append(name).append("<T> ").append(method).append('(').append(params).append("){return this;}");
             text.append("public ").append(name).append("<T> ").append(method).append("(boolean condition,").append(params).append("){return this;}");
         }
         text.append("public ").append(name).append("<T> or(){return this;}");
-        text.append("public ").append(name).append("<T> in(com.baomidou.mybatisplus.core.toolkit.support.SFunction<T,?> field,java.util.Collection<?> values){return this;}");
+        text.append("public ").append(name).append("<T> in(").append(columnType).append(" field,java.util.Collection<?> values){return this;}");
         return text.append(terminals).append('}').toString();
     }
 }

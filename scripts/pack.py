@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create a portable prebuilt plugin archive without install scripts or network."""
 import hashlib
+import os
 import json
 from pathlib import Path
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import stat
 
 EXCLUDED = {'test', 'tests', '__pycache__', 'sandbox', '.git', 'results', 'node_modules', 'dist'}
 
@@ -69,6 +71,33 @@ def main():
         names = archive.getnames()
         assert all(not n.startswith('/') and '..' not in Path(n).parts for n in names)
         assert all(not any(p in {'test', 'tests', '__pycache__', 'sandbox', '.git', 'results'} for p in Path(n).parts) for n in names)
+        # Validate exactly one bounded regular archive README, never tar.extract.
+        readmes = [m for m in archive.getmembers() if m.name == 'package/README.md']
+        if not (len(readmes) == 1 and readmes[0].isreg() and not readmes[0].issparse() and 0 < readmes[0].size <= 64 * 1024):
+            raise ValueError('Packed README must be one bounded regular file')
+        with archive.extractfile(readmes[0]) as readme_stream:
+            readme_bytes = readme_stream.read(64 * 1024 + 1)
+        if len(readme_bytes) != readmes[0].size:
+            raise ValueError('Packed README length differs')
+        if len([m for m in archive.getmembers() if m.name.rstrip('/').casefold() == 'package/readme.md']) != 1:
+            raise ValueError('Packed README alias/duplicate')
+        check_root = ROOT / '.toolchain'
+        if not (check_root.resolve() == check_root and check_root.is_dir() and not check_root.is_symlink()):
+            raise ValueError('Packed README check root is not canonical')
+        with tempfile.TemporaryDirectory(prefix='t87-pack-readme-', dir=check_root) as unique_dir:
+            own_dir = Path(unique_dir)
+            if own_dir.resolve() != own_dir or own_dir.parent != check_root or own_dir.is_symlink():
+                raise ValueError('Packed README temporary directory is not canonical')
+            check_readme = own_dir / 'README.md'
+            if check_readme.resolve().parent != own_dir or check_readme.is_symlink():
+                raise ValueError('Packed README check path is linked')
+            fd = os.open(check_readme, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'wb') as readme_file:
+                readme_file.write(readme_bytes)
+            if not stat.S_ISREG(check_readme.lstat().st_mode) or check_readme.read_bytes() != readme_bytes:
+                raise ValueError('Packed README exclusive file differs')
+            subprocess.run([sys.executable, '-B', 'bin/render-release-readme.py',
+                            '--check', str(check_readme)], check=True, cwd=ROOT)
         for suffix in ['runtime/traqen-java.jar', 'LICENSE', 'THIRD_PARTY_NOTICES.md']:
             assert 'package/' + suffix in names
     digest = hashlib.sha256(target.read_bytes()).hexdigest()

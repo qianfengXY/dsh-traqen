@@ -13,6 +13,7 @@ def main():
     a = p.parse_args()
     _, plugin, index_file, snapshot, out, cache = ai.authorized(a)
     from _yuanwei_viewer.plugin_privacy import plugin_index
+    from _yuanwei_viewer.feature_projection import feature_entry_assignment
     index = plugin_index(ai.json_file(index_file))
     baseline = ai.accepted_features(plugin, cache, out.parent, index, a.repo, include_directory=True)
     if baseline is None:
@@ -58,6 +59,9 @@ def main():
             assigned = {b['node'] for f in projected['features'] for b in f.get('bindings', []) if b.get('role') == 'entry'}
             impact['entryReviewIds'] = [eid for eid in impact['entryReviewIds'] if eid not in assigned]
             impact['newEntryCount'] = len(impact['entryReviewIds'])
+    # Count after selecting verified partial prose: the original accepted tree
+    # and the incremental review queue may no longer match the displayed tree.
+    assignment = feature_entry_assignment(index, projected)
     impact['projectionVersion'] = a.version
     impact['batchParentReviews'] = True
     ai.atomic_json(out.parent / 'feature-projection.json', projected)
@@ -65,7 +69,9 @@ def main():
     ai.atomic_json(out.parent / 'projection-status.json', status)
     print(json.dumps({'version': a.version, 'summary': status['summary'],
                       'pendingFeatures': [f for f in status['features'] if f['status'] == 'pending'],
-                      'newEntryCount': impact['newEntryCount'], 'sourceChanged': impact['sourceChanged']}))
+                      'newEntryCount': impact['newEntryCount'], 'sourceChanged': impact['sourceChanged'],
+                      'unassignedEntries': assignment['unassignedEntries'],
+                      'unassignedEntryCount': assignment['unassignedEntryCount']}))
 
 
 if __name__ == '__main__':

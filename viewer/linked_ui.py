@@ -305,6 +305,7 @@ ROUTE_JS = r'''
     else {renderExplorer();const node=byID.get(id);
       if(page==='all-functions')renderFunctions();else if(page==='entries')renderHome();else if(page==='methods')renderMethods();else if(page==='tables')renderTables();else if(page==='tests')renderTests();else if(page==='configs')renderConfigs();else if(page==='files')renderFiles();else if(page==='file'&&fileNames.includes(id))renderFile(id);else if(page==='unassigned')renderUnassigned();else if(page==='about')renderAbout();else if(page==='diagnostics'){renderDiagnostics(id);main.insertAdjacentHTML('beforeend',t23Provenance()+'<details class="t17-fold"><summary>Lombok 配置溯源 · '+(source.lombokConfigs||[]).length+'</summary><div class="t17-fold-body">'+(source.lombokConfigs||[]).map(c=>'<p><code>'+escape(c.file)+'</code><br><code>sha256 '+escape(c.sha256)+'</code></p>').join('')+'</div></details>');}else if(page==='rule'&&node)main.innerHTML=renderRule(node);else renderMissing(id||page);t17Compact();
     }
+    if(!main.querySelector('[data-t87-project-boundaries]')) {const boundary=t87ProjectBoundaryNotice();if(boundary)main.insertAdjacentHTML('afterbegin',boundary);}
     if(innerWidth<=1000)$('#explorer').scrollTop=0;
     kitRenderTopBar(page);
     document.title='按图寻源 · '+(t17Graph.nodes[center]?t17Label(center):({functions:'功能浏览','all-functions':'功能浏览',graph:'关系图谱',docs:'参考材料',doc:'参考材料',material:id,diagnostics:'诊断',about:'索引与边界',files:'原始文件',file:id,entries:'功能接口',methods:'方法目录',tables:'数据表',tests:'测试关联',configs:'配置',unassigned:'未归类'})[page]||page);window.scrollTo(0,0);

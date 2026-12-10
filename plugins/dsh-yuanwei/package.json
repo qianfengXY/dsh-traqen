@@ -23,6 +23,8 @@
     "atomic_io.py",
     "diagnostics.py",
     "safe-diagnostics.js",
+    "project-boundaries.js",
+    "xml_mapper_metadata.py",
     "analysis-engine.js",
     "preferences.js",
     "run-history.js",

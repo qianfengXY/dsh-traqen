@@ -1,11 +1,18 @@
 import {tmpdir as releaseTmpdir} from 'node:os';import {realpathSync as releaseRealpath} from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';
 import {assertPrivateFile} from '../private-cache.js';
-import {RunJournal,makeRunRecord,topologyDelta} from '../run-history.js';import {WorkspaceEngine,git,routeParts} from '../core.js';import {makeHandler} from '../index.js';
+import {RunJournal,makeRunRecord,topologyDelta,runCounts} from '../run-history.js';import {WorkspaceEngine,git,routeParts} from '../core.js';import {makeHandler} from '../index.js';
 const area=path.join(releaseRealpath(releaseTmpdir()),'traqen-history-tests');
 async function directory(){await fs.mkdir(area,{recursive:true});return fs.mkdtemp(path.join(area,'case-'));}
 const terminal=(id,overrides={})=>({runId:id,state:'ready',startedAt:100,finishedAt:200,usage:{inputTokens:10,outputTokens:2,totalTokens:12},usageCalls:[{kind:'repair:update-feature',state:'complete',usage:{inputTokens:10,outputTokens:2,totalTokens:12}}],progress:{groups:[{id:'update-feature:f1',status:'passed'}]},...overrides});
 const record=(id,overrides={})=>makeRunRecord({workspaceId:'a',project:'Fixture',commit:'a'.repeat(40),analysis:terminal(id,overrides),before:{features:3,verified:2,ownPending:1,descendantPending:0},after:{features:3,verified:3,ownPending:0,descendantPending:0}});
+test('T87 new history uses actual unassigned counts; legacy unknown is not newEntryCount or zero',async()=>{
+ const legacy={analysis:{newEntryCount:0}},current={analysis:{newEntryCount:0,unassignedEntryCount:1}};
+ assert.equal(runCounts(legacy).unassignedEntries,null);assert.equal(runCounts({analysis:{newEntryCount:8}}).unassignedEntries,null);assert.equal(runCounts(current).unassignedEntries,1);assert.equal(runCounts({analysis:{newEntryCount:8,unassignedEntryCount:0}}).unassignedEntries,0);
+ const dir=await directory(),journal=new RunJournal(dir,'a'),old=record('legacy-zero');old.after.unassignedEntries=0;journal.append(old);
+ const next=makeRunRecord({workspaceId:'a',project:'Fixture',analysis:terminal('canonical'),before:runCounts(legacy),after:runCounts(current)});journal.append(next);
+ assert.deepEqual(journal.read().runs[0],JSON.parse(JSON.stringify(old)));assert.equal(journal.read().runs[1].before.unassignedEntries,null);assert.equal(journal.read().runs[1].after.unassignedEntries,1);
+});
 test('T76 only terminal outcomes append; complete/partial/failed/cancelled and metadata allowlist',async()=>{
  const dir=await directory(),j=new RunJournal(dir,'a');assert.equal(makeRunRecord({analysis:{runId:'running',state:'running',startedAt:1}}),null);assert.equal(j.append(null),false);await assert.rejects(fs.access(path.join(dir,'runs.json')));
  const variants=[['success',{}],['partial',{state:'failed',progress:{groups:[{id:'update-feature:f1',status:'passed'},{id:'assign-entry:e1',status:'failed'}]}}],['failed',{state:'failed',progress:{groups:[{id:'update-feature:f1',status:'failed'}]},usageCalls:[{kind:'repair',state:'failed',usage:{inputTokens:10,outputTokens:2,totalTokens:12}}]}],['cancelled',{state:'cancelled'}]];

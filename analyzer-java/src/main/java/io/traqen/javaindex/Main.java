@@ -34,7 +34,7 @@ public final class Main {
         try {
         Path repo = null, output = null, ruleFile = null, classpathFile = null, metricsFile = null, proofFile = null, timingFile = null;
         String archiveCommit = null, archiveOrigin = null;
-        Path checkpointOut = null, reuseInput = null, reuseFiles = null, progressFile = null;
+        Path checkpointOut = null, reuseInput = null, reuseFiles = null, progressFile = null, projectMetadata = null;
         boolean allMethods = false, discoverRoots = false, noConfigValues = false, frameworkInference = false;
         List<String> roots = new ArrayList<>(), sources = new ArrayList<>(), tests = new ArrayList<>(), configs = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -51,7 +51,7 @@ public final class Main {
                 }
                 continue;
             }
-            if (!Set.of("--repo-root", "--scan-root", "--rules", "--out", "--source-root", "--test-root", "--config-file", "--classpath-file", "--metrics-out", "--classification-proof-out", "--timing-out", "--progress-out", "--checkpoint-out", "--reuse-checkpoint", "--reuse-files", "--archive-commit", "--archive-origin").contains(option) || i + 1 == args.length)
+            if (!Set.of("--repo-root", "--scan-root", "--rules", "--out", "--source-root", "--test-root", "--config-file", "--classpath-file", "--metrics-out", "--classification-proof-out", "--timing-out", "--progress-out", "--checkpoint-out", "--reuse-checkpoint", "--reuse-files", "--archive-commit", "--archive-origin", "--project-metadata").contains(option) || i + 1 == args.length)
                 throw new IllegalArgumentException(usage());
             String value = args[++i];
             if (!Set.of("--scan-root", "--source-root", "--test-root", "--config-file").contains(option) && !seen.add(option)) throw new IllegalArgumentException("Duplicate option: " + option);
@@ -73,6 +73,7 @@ public final class Main {
                 case "--reuse-files" -> reuseFiles = Path.of(value);
                 case "--archive-commit" -> archiveCommit = value;
                 case "--archive-origin" -> archiveOrigin = value;
+                case "--project-metadata" -> projectMetadata = Path.of(value);
                 default -> throw new IllegalArgumentException(usage());
             }
         }
@@ -98,6 +99,7 @@ public final class Main {
         List<Path> inputs = new ArrayList<>();
         if (ruleFile != null) inputs.add(ruleFile);
         if (classpathFile != null) inputs.add(classpathFile);
+        if (projectMetadata != null) inputs.add(projectMetadata.toAbsolutePath().normalize());
         output = validateOutput(repo, workspace, output, inputs, ruleFile);
         if (metricsFile != null) {
             metricsFile = validateOutput(repo, workspace, metricsFile, inputs, ruleFile);
@@ -157,6 +159,8 @@ public final class Main {
             remote = hasOrigin ? git(repo, "remote", "get-url", "origin") : "本地仓库";
             if (remote.isBlank()) remote = "本地仓库";
         }
+        XmlMapperDiagnostics.Metadata metadata = projectMetadata == null ? null
+                : XmlMapperDiagnostics.read(projectMetadata, repo, workspace, commit);
         FrameworkRules rules = ruleFile == null ? FrameworkRules.none() : FrameworkRules.load(repo, ruleFile);
         if (sources.isEmpty() && !rules.jobRules().isEmpty())
             throw new IllegalArgumentException("Job entrypoint rules require --source-root for interface and method proof");
@@ -173,6 +177,7 @@ public final class Main {
             metrics = IndexDocument.bytes(IndexDocument.object("totalCalls", m.totalCalls(), "resolvedCalls", m.resolvedCalls(),
                     "lombokAccessorCalls", m.lombokAccessorCalls(), "unresolvedCalls", m.unresolvedCalls()));
         }
+        XmlMapperDiagnostics.enrich(document, metadata);
         long serializationStart = PhaseTimings.now();
         byte[] bytes = IndexDocument.bytes(document);
         writeAtomically(output, bytes);

@@ -1,5 +1,6 @@
 import {watchStages} from './stage-watch.js';
-import {ensurePrivateDirectory} from './private-cache.js';
+import {ensurePrivateDirectory,assertPrivateFile} from './private-cache.js';
+import {projectBoundaryWarnings} from './project-boundaries.js';
 import {diagnosticMessage,parseDiagnostic} from './safe-diagnostics.js';
 import {nullDevice,samePath,gitReadOptions,gitErrorLine,detectPython,javaNames,windowsTreeKill} from './platform.js';
 import { spawn } from 'node:child_process';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 export const VERSION = '0.1.1';
 // Includes analyzer + viewer capabilities; old same-commit graphs remain readable but stale.
-export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1-project-scope-mp-mapper-java21-v1';
+export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1-project-scope-mp-mapper-java21-v1-t87-service-xml-counts-controller-boundary-v1';
 export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql', 'config-values-hidden', 'inferred-framework', 'no-mvc-lifecycle', 'no-jpa-cascade-write', 'static-http-test-links-only'];
 export const PREFIX = '/yuanwei/v1/';
 const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
@@ -147,7 +148,14 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   const javaSpec=javaNames(process.env.JAVA_HOME);
   const localJava = path.resolve(PACKAGE, '../../.toolchain/jdk/Contents/Home/bin',javaSpec.fallback);
   const java = javaSpec.home && await exists(javaSpec.home) ? javaSpec.home : await exists(localJava) ? localJava : javaSpec.fallback;
-  if (!experimentalEngine) await runPython( [path.join(PACKAGE, 'snapshot.py'), '--repo', root, '--commit', commit, '--out', path.join(dest, 'snapshot')], { timeout: 120000, limit: 65536, signal });
+  const metadataPath = path.join(dest, 'project-metadata.json');
+  if (!experimentalEngine) {
+    await runPython( [path.join(PACKAGE, 'snapshot.py'), '--repo', root, '--commit', commit, '--out', path.join(dest, 'snapshot')], { timeout: 120000, limit: 65536, signal });
+    // Separate committed identifiers/counts, never XML in the Java-only snapshot/model input.
+    try { await runPython([path.join(PACKAGE, 'xml_mapper_metadata.py'), '--repo', root, '--commit', commit, '--out', metadataPath], { timeout: 120000, limit: 65536, signal }); }
+    catch (error) { if (signal?.aborted) throw error; throw new SafeError('Mapper XML 元数据计数未完成（仅支持有界 UTF-8 标准 Mapper）；未解析 SQL，上次成功结果保持不变'); }
+    assertPrivateFile(metadataPath);
+  }
   const jar = path.join(PACKAGE, 'runtime', 'traqen-java.jar');
   if (!await exists(jar)) throw new SafeError('缺少分析器，请运行 prepare-runtime.py 后重试（不需要重启 DSH）');
   const index = path.join(dest, 'index.json'), graphPath = path.join(dest, 'view.html');
@@ -158,7 +166,7 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   try {
   if (!experimentalEngine) {
     const javaStarted=Date.now();
-    try { await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: budget.timeoutMs, signal }); }
+    try { await run(java, [`-Dtraqen.workspace=${cache}`, '-jar', jar, 'index', '--repo-root', path.join(dest, 'snapshot'), '--archive-commit', commit, '--all-methods', '--discover-roots', '--no-config-values', '--framework-inference', '--project-metadata',metadataPath, ...ruleArgs, '--progress-out',path.join(dest,'analyzer-progress.json'), '--out', index], { timeout: budget.timeoutMs, signal }); }
     catch(error){if(error instanceof SafeError && error.message==='分析超时')throw new SafeError(`Java 分析超时：${budget.javaFiles} 个已提交 Java 源文件，已用 ${Math.ceil((Date.now()-javaStarted)/1000)} 秒，本次上限 ${budget.timeoutMs/1000} 秒；上次成功结果保持不变`);throw error;}
   }
   const details = JSON.parse((await runPython([path.join(PACKAGE, 'product_incremental.py'), experimentalEngine ? 'experimental' : 'facts',
@@ -168,7 +176,7 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   await fs.writeFile(path.join(dest, 'computation.json'), JSON.stringify(computation));
   const data = JSON.parse(await fs.readFile(index, 'utf8'));
   if (!data.nodes?.length) throw new SafeError('没有可显示的方法、表或测试；未用空图冒充分析成功');
-  return { buildId, graphPath, computation, analysisProfile: ANALYSIS_PROFILE, nodes: data.nodes?.length ?? 0, edges: data.edges?.length ?? 0, analyzerVersion: data.analyzer?.version ?? data.analyzerVersion ?? '0.11.1' };
+  return { buildId, graphPath, computation, projectWarnings: projectBoundaryWarnings(data), analysisProfile: ANALYSIS_PROFILE, nodes: data.nodes?.length ?? 0, edges: data.edges?.length ?? 0, analyzerVersion: data.analyzer?.version ?? data.analyzerVersion ?? '0.11.1' };
   } finally { await stop(); }
 }
 

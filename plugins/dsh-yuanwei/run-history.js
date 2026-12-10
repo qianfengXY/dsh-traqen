@@ -3,6 +3,7 @@ import {samePath,directorySyncSupported} from './platform.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ensurePrivateDirectory} from './private-cache.js';
+import {cleanProjectWarnings} from './project-boundaries.js';
 const LIMIT=200,MAX_BYTES=64*1024*1024;
 const number=v=>Number.isFinite(v)&&v>=0?Math.min(v,Number.MAX_SAFE_INTEGER):null;
 const text=v=>typeof v==='string'?v.replace(/(?:Bearer\s+\S+|sk-[\w-]{12,}|(?:api[_-]?key|password|secret|authorization)\s*[:=]\s*\S+)/ig,'[redacted]').slice(0,200):'';
@@ -19,7 +20,7 @@ export function safeRunReason(value){
 }
 export function runCounts(state={}){
  const a=state.analysis??{},s=a.featureSummary??{};
- return{features:number(s.features??s.total??s.featureCount),verified:number(s.verified??s.verifiedCount),ownPending:number(s.ownPending??(a.featurePendingCount===0?0:null)),descendantPending:number(s.descendantPending??(a.featurePendingCount===0?0:null)),pending:number(s.pending??a.featurePendingCount),unassignedEntries:number(a.newEntryCount),nodes:number(state.nodes),edges:number(state.edges)};
+ return{features:number(s.features??s.total??s.featureCount),verified:number(s.verified??s.verifiedCount),ownPending:number(s.ownPending??(a.featurePendingCount===0?0:null)),descendantPending:number(s.descendantPending??(a.featurePendingCount===0?0:null)),pending:number(s.pending??a.featurePendingCount),unassignedEntries:number(a.unassignedEntryCount),nodes:number(state.nodes),edges:number(state.edges)};
 }
 const groupKind=g=>g.kind??(g.id?.startsWith('assign-entry:')?'assign-entry':g.id?.startsWith('review-')?'review-parents':(g.id?.startsWith('update:')||g.id?.startsWith('update-feature:'))?'update-feature':'generate');
 function operationTotals(groups,kind,planned){const rows=groups.filter(g=>g.kind===kind);return{success:rows.filter(g=>['passed','cached'].includes(g.status)).length,planned:Math.max(rows.length,number(planned)??0)};}
@@ -36,6 +37,7 @@ export function makeRunRecord({workspaceId,project,analysis,before={},after={},c
  const delta=(x,y)=>x==null||y==null?null:y-x;
  return{runId:text(a.runId),workspaceId:text(workspaceId),project:text(project),startedAt:a.startedAt,finishedAt:a.finishedAt,durationMs:Math.max(0,a.finishedAt-a.startedAt),trigger:a.automatic?'automatic':'manual',kind:enumValue(kind,['full','incremental','feature-generation','reanalyze','retry-failed'],'reanalyze'),commit:/^[a-f0-9]{40}$/.test(commit??'')?commit:null,fromCommit:/^[a-f0-9]{40}$/.test(fromCommit??'')?fromCommit:null,outcome,failureSummary:outcome==='success'?null:safeRunReason(a.error?.message??a.cancelReason??groups.find(g=>g.reason)?.reason??'任务未全部完成'),codePublished:a.codePublished===true,
  codeChanges:{changedJavaFiles:number(p.incremental?.changedJavaFiles),affectedMethods:number(p.incremental?.affectedMethods),newEntries:number(p.incremental?.newEntries),...topologyDelta(topologyBefore,topologyAfter),nodeDelta:delta(b.nodes,end.nodes),edgeDelta:delta(b.edges,end.edges)},
+ projectWarnings:cleanProjectWarnings(a.projectWarnings),
  featureChanges:{updated:operationTotals(groups,'update-feature',p.incremental?.ownPendingFeatures),assigned:operationTotals(groups,'assign-entry',p.incremental?.newEntries),parents:operationTotals(groups,'review-parents',p.incremental?.parentReviews)},before:b,after:end,
  model:{calls:calls.length||number(p.model?.callsCompleted)||0,failures:failed||number(p.model?.failures)||0,retries:number(p.model?.retries)??calls.filter(c=>c.attempt>1).length,usage:usage(a.usage??p.model?.usage),failedTokens:calls.some(c=>c.state==='failed'&&c.usage.totalTokens==null)?null:calls.filter(c=>c.state==='failed').reduce((n,c)=>n+c.usage.totalTokens,0)},
  stages:(p.stages??[]).slice(0,7).flatMap(s=>[...(s.runs??[]),s]).slice(-256).map(s=>({id:text(s.id),state:enumValue(s.state,['queued','running','done','failed','cancelled'],'queued'),invocation:number(s.invocations)??1,startedAt:number(s.startedAt),finishedAt:number(s.finishedAt),durationMs:s.startedAt!=null&&s.finishedAt!=null?Math.max(0,s.finishedAt-s.startedAt):null})),groups,calls};

@@ -1317,6 +1317,13 @@ test('T65 function-page generation messages require the live frame and document 
 });
 
 
+test('T87 actual status label and legacy details show fixed project warnings without diagnostic values',async t=>{
+ const h=await using(t);await h.mount();await h.reply('status.json',{...graph('workspace-a'),analysis:{state:'ready',projectWarnings:[{code:'XML_SQL_NOT_PARSED',message:'SYNTHETIC_SQL_SECRET'},{code:'CONTROLLER_PARENT_UNRESOLVED',message:'SYNTHETIC_SQL_SECRET'},{code:'UNKNOWN',message:'SYNTHETIC_SQL_SECRET'}]}});await h.reply('view.html','<title>graph</title>');
+ assert.match(text(statusTrigger(h)),/该工程使用 XML Mapper，SQL 暂不解析，表关系缺失/);
+ await toggleStatus(h);assert.match(text(statusDetails(h)),/工程静态边界/);assert.match(text(statusDetails(h)),/继承路由可能缺失/);assert.doesNotMatch(text(h.hooks.tree),/SYNTHETIC_SQL_SECRET/);
+ assert.equal(h.calls.filter(call=>isResource(call,'analyze')||isResource(call,'analysis-preview.json')).length,0);
+});
+
 test('T72 only the live opaque document can persist whitelisted workspace display preferences',async t=>{
  const h=await using(t);const live=await liveFrame(h);await live.send({type:'ready',documentId:'t72-live',route:'#functions'});
  const count=()=>h.calls.filter(x=>isResource(x,'view-preferences.json')).length;

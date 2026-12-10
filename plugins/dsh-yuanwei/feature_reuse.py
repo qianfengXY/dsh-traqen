@@ -42,9 +42,12 @@ def current_baseline(data, inputs, directory, cache, repo, executable):
     source = baseline / 'snapshot'
     export_snapshot(repo, commit, source)
     output = baseline / 'index.json'
+    from xml_mapper_metadata import write_metadata
+    metadata = baseline / 'project-metadata.json'
+    write_metadata(repo, commit, metadata)
     java_run(executable, ['index', '--repo-root', str(source), '--archive-commit', commit,
                          '--discover-roots', '--all-methods', '--no-config-values', '--framework-inference',
-                         '--out', str(output)], cache)
+                         '--project-metadata', str(metadata), '--out', str(output)], cache)
     return plugin_index(json.loads(output.read_bytes())), source
 
 

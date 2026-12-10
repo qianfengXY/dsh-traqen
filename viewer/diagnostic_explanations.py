@@ -17,6 +17,8 @@ DIAGNOSTIC_EXPLANATIONS_JS = r'''
   }
   function t59DiagnosticExplanation(d,related=[]){
     const owners=t59DiagnosticOwners(d,related),category=t47Category(d),expression=d?.expression||'此处调用';
+    if(d?.code==='XML_SQL_NOT_PARSED')return '该工程使用 XML Mapper，SQL 暂不解析，表关系缺失。仅统计固定提交中的 Mapper 标识与语句数量，不执行 SQL、不从 XML 猜测表或补造关系。';
+    if(d?.code==='CONTROLLER_PARENT_UNRESOLVED')return '控制器的父接口/父类不在本次可分析源码中；继承路由可能定义于未提交的构建生成代码或外部依赖，静态分析无法识别其路由。缺失源码本身不证明是生成接口。';
     if(d?.code==='PARAM_TYPE_UNRESOLVED'){
       const types=[...new Set(owners.flatMap(id=>byID.get(id)?.paramTypes||[]))];
       return '参数类型'+(types.length?' '+types.join('、'):'')+' 未能完整解析，无法确定参数的具体类型；当前证据未确定类型来源，不能据此认定来自依赖库。';
@@ -29,6 +31,8 @@ DIAGNOSTIC_EXPLANATIONS_JS = r'''
     return known[d?.code]||(/^(?:CONFIG_)/.test(d?.code||'')?'此处配置关联未能完整解析，请核对配置键与源码声明。':/[\u3400-\u9fff]/.test(d?.message||'')?d.message:'此处静态分析尚未完成确认，请核对下面的原始说明与源码；这不等于程序运行出错。');
   }
   function t59DiagnosticImpact(d){
+    if(d?.code==='XML_SQL_NOT_PARSED')return '未解析：XML SQL 与对应表关系；当前表数和表访问数不是完整数据库覆盖率，0 不表示工程没有表。';
+    if(d?.code==='CONTROLLER_PARENT_UNRESOLVED')return '未确认：父类型中的继承路由；当前 HTTP 入口数不等于完整运行时接口清单，不据此补造路由。';
     if(d?.code==='PARAM_TYPE_UNRESOLVED')return '未确认：此处参数的完整类型；可能影响依赖该类型的调用目标识别，但本条诊断本身不是调用，也不新增图上的线。';
     if(d?.code==='CALL_UNRESOLVED'){
       if(d.filled===true)return '未确认：原始直接解析仍失败；索引记录此处已补线，已确认关系须以下方实际索引边为准。';

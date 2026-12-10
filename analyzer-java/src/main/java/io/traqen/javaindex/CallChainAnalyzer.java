@@ -115,6 +115,10 @@ public final class CallChainAnalyzer {
         for (TypeInfo type : analyzer.types.values()) if (!type.duplicate && type.anonymous == null)
             httpTestSources.put(type.name, new DataOperationAdapter.Source(type.name, type.file, type.ast));
         HttpTestLinkage.enrich(linked, httpTestSources);
+        // T87 is another post-pass: no symbol-solver calls, no route/call/table synthesis.
+        Set<String> uncertainTypes = new HashSet<>();
+        for (TypeInfo type : analyzer.types.values()) if (type.duplicate) uncertainTypes.add(type.name);
+        ProjectBoundaryDiagnostics.controllers(linked, persistenceSources, uncertainTypes);
         PhaseTimings.add("global_enrichment_ms", enrichmentStart);
         return new AnalysisResult(linked, complete.metrics(), List.copyOf(analyzer.classificationProofs));
     }
@@ -652,7 +656,7 @@ public final class CallChainAnalyzer {
         ResolvedMethodDeclaration resolved;
         try {
             try {
-                resolved = call.resolve();
+                resolved = validatedCallDeclaration(caller, call);
                 resolved = validateGetterReferences(caller, call, resolved);
             }
             catch (RuntimeException | StackOverflowError original) {
@@ -681,6 +685,62 @@ public final class CallChainAnalyzer {
         resolvedCalls++;
         return resolved;
     }
+    /** No counters or AST edits: later adapters must observe the same validated declaration. */
+    private ResolvedMethodDeclaration validatedCallDeclaration(MethodInfo caller, MethodCallExpr call) {
+        ResolvedMethodDeclaration declaration = call.resolve();
+        if (!invalidPrimitiveSelection(caller, call, declaration)) return declaration;
+        return resolveWithAccessorTypes(caller, call, 0).map(MethodUsage::getDeclaration)
+                .orElseThrow(() -> new com.github.javaparser.resolution.UnsolvedSymbolException(
+                        "Primitive argument is incompatible with the receiver-bound formal parameter"));
+    }
+
+    /** Reject a solver result only when a concrete receiver binding proves it impossible.
+     * Unbound/generic method parameters and incomplete ancestry are not negative evidence. */
+    private boolean invalidPrimitiveSelection(MethodInfo caller, MethodCallExpr call, ResolvedMethodDeclaration declaration) {
+        try {
+            if (!declaration.getTypeParameters().isEmpty() || declaration.hasVariadicParameter()
+                    || declaration.getNumberOfParams() != call.getArguments().size()) return false;
+            for (int i = 0; i < call.getArguments().size(); i++) {
+                Optional<ResolvedType> actual = expressionType(caller, call.getArgument(i), 0);
+                if (actual.isEmpty() || !actual.get().isPrimitive()) continue;
+                Optional<ResolvedType> formal = receiverBoundParameter(caller, call, declaration, i);
+                if (formal.isPresent() && concreteParameter(formal.get())
+                        && !formal.get().isAssignableBy(actual.get())
+                        && !formal.get().isAssignableBy(boxedType(actual.get()))) return true;
+            }
+        } catch (RuntimeException | StackOverflowError unsupported) { /* Not a proof of inapplicability. */ }
+        return false;
+    }
+
+    private Optional<ResolvedType> receiverBoundParameter(MethodInfo caller, MethodCallExpr call,
+                                                         ResolvedMethodDeclaration declaration, int position) {
+        ResolvedType written = declaration.getParam(position).getType();
+        if (concreteParameter(written)) return Optional.of(written);
+        Optional<ResolvedType> receiver = receiverType(caller, call);
+        if (receiver.isEmpty() || !receiver.get().isReferenceType()) return Optional.empty();
+        List<ResolvedReferenceType> ancestry = new ArrayList<>();
+        ancestry.add(receiver.get().asReferenceType());
+        ancestry.addAll(receiver.get().asReferenceType().getAllAncestors());
+        String owner = declaration.declaringType().getQualifiedName();
+        Map<String,ResolvedReferenceType> matching = new LinkedHashMap<>();
+        for (ResolvedReferenceType base : ancestry) if (owner.equals(base.getQualifiedName())) matching.put(base.describe(), base);
+        if (matching.size() != 1) return Optional.empty();
+        return Optional.of(matching.values().iterator().next()
+                .useThisTypeParametersOnTheGivenType(declaration.getParam(position).getType()));
+    }
+
+    private static boolean concreteParameter(ResolvedType type) {
+        if (type.isPrimitive()) return true;
+        if (type.isArray()) return concreteParameter(type.asArrayType().getComponentType());
+        return type.isReferenceType() && type.asReferenceType().typeParametersValues().stream()
+                .allMatch(CallChainAnalyzer::concreteParameter);
+    }
+
+    private ResolvedType boxedType(ResolvedType type) {
+        return type.isPrimitive() ? new com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl(
+                solver.solveType(type.asPrimitive().getBoxTypeQName())) : type;
+    }
+
     private void analyzeCall(MethodInfo caller, MethodCallExpr call) {
         ResolvedMethodDeclaration resolved = resolveCall(caller, call);
         if (resolved == null) {
@@ -1032,16 +1092,48 @@ public final class CallChainAnalyzer {
                     }
                 }
             }
-            if (!modeled) return Optional.empty();
-            try {
-                return com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory.getContext(probe, solver)
-                        .solveMethodAsUsage(call.getNameAsString(), arguments);
-            } catch (RuntimeException | StackOverflowError ignored) { return Optional.empty(); }
+            if (modeled) {
+                try {
+                    Optional<MethodUsage> assisted = com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory.getContext(probe, solver)
+                            .solveMethodAsUsage(call.getNameAsString(), new ArrayList<>(arguments));
+                    if (assisted.isPresent() && !invalidPrimitiveSelection(caller, call, assisted.get().getDeclaration())) return assisted;
+                } catch (RuntimeException | StackOverflowError ignored) { /* Try proven boxing below. */ }
+            }
+            return resolveWithBoxedArguments(caller, call, probe, arguments);
         } finally {
             // setParentNode also registers a child: remove the temporary context clone on every exit.
             if (probe != call) probe.setParentNode(null);
         }
     }
+    /** Retry the original overload solver with real JDK boxes, never a cast or guessed target.
+     * Null/unknown/varargs/unbound formals remain unresolved. The chosen declaration must
+     * accept every original argument, and at least one reference formal must need boxing. */
+    private Optional<MethodUsage> resolveWithBoxedArguments(MethodInfo caller, MethodCallExpr call,
+                                                           MethodCallExpr probe, List<ResolvedType> arguments) {
+        if (arguments.stream().noneMatch(ResolvedType::isPrimitive)
+                || arguments.stream().anyMatch(t -> t.isNull() || t.isVoid() || t.isTypeVariable() || t.isWildcard())) return Optional.empty();
+        try {
+            List<ResolvedType> boxed = arguments.stream().map(this::boxedType).toList();
+            // MethodCallExprContext mutates its input; keep the proven boxes separate.
+            Optional<MethodUsage> selected = com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory.getContext(probe, solver)
+                    .solveMethodAsUsage(call.getNameAsString(), new ArrayList<>(boxed));
+            if (selected.isEmpty()) return Optional.empty();
+            ResolvedMethodDeclaration declaration = selected.get().getDeclaration();
+            if (declaration.hasVariadicParameter() || declaration.getNumberOfParams() != arguments.size()) return Optional.empty();
+            boolean neededBox = false;
+            for (int i = 0; i < arguments.size(); i++) {
+                Optional<ResolvedType> formal = receiverBoundParameter(caller, call, declaration, i);
+                if (formal.isEmpty() || !concreteParameter(formal.get())) return Optional.empty();
+                ResolvedType actual = arguments.get(i);
+                if (actual.isPrimitive() && formal.get().isReferenceType()) {
+                    if (!formal.get().isAssignableBy(boxed.get(i))) return Optional.empty();
+                    neededBox = true;
+                } else if (!formal.get().isAssignableBy(actual)) return Optional.empty();
+            }
+            return neededBox ? selected : Optional.empty();
+        } catch (RuntimeException | StackOverflowError ambiguityOrUnsupported) { return Optional.empty(); }
+    }
+
     private record GetterReference(ResolvedReferenceType receiver, ResolvedType result) { }
 
     /** Declaration-only resolution can succeed without checking a method-reference body. */
@@ -1567,7 +1659,7 @@ public final class CallChainAnalyzer {
                     Optional<ResolvedType> receiver = receiverType(method,call);
                     if (receiver.isEmpty() || !receiver.get().isReferenceType()) continue;
                     ResolvedMethodDeclaration declaration;
-                    try { declaration=call.resolve(); }
+                    try { declaration=validatedCallDeclaration(method,call); }
                     catch (RuntimeException | StackOverflowError failure) {
                         declaration=resolveWithAccessorTypes(method,call,0).map(MethodUsage::getDeclaration).orElse(null);
                     }

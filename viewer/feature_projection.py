@@ -18,6 +18,26 @@ FLOW = frozenset(('handled_by', 'calls', 'implemented_by', 'registers', 'accesse
 KINDS = {'entry': 'entrypoint', 'method': 'symbol', 'table': 'table', 'config': 'config'}
 
 
+def feature_entry_assignment(index, data):
+    """Canonical current entry ownership, independent of pending/model work.
+
+    Only explicit own entry bindings assign an entry. Descendant aggregation,
+    method/table reachability and a stale authored ``unassigned`` list cannot
+    add owners or resurrect entries absent from the current source index.
+    """
+    owners = {node['id']: set() for node in index['nodes']
+              if node.get('kind') == 'entrypoint' and not node.get('diagnosticOnly')}
+    for feature in data.get('features', []):
+        for binding in feature.get('bindings', []):
+            target = binding.get('node')
+            if binding.get('role') == 'entry' and target in owners:
+                owners[target].add(feature['id'])
+    entry_functions = {entry: sorted(owners[entry]) for entry in sorted(owners)}
+    unassigned = [entry for entry, owned in entry_functions.items() if not owned]
+    return {'entryFunctions': entry_functions, 'unassignedEntries': unassigned,
+            'unassignedEntryCount': len(unassigned)}
+
+
 def project_features(data, status, index):
     """Return functions/tree/dependency scopes from feature IDs, never documents."""
     features = data.get('features', [])

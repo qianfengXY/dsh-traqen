@@ -126,9 +126,14 @@ def _verify(args):
     if status is None:
         status = {'errors': [], 'features': [], 'summary': {'total': 0, 'verified': 0, 'pending': 0}}
     report = ai.verification_report(status, data, index['source']['commit'], ok=True, has_ai=data is not None)
+    # The published sidebar and progress/history consume this exact collection,
+    # not the separate incremental queue that authorizes billable entry review.
+    workbench = payload.get('workbench', {})
+    report.update(unassignedEntries=workbench.get('unassignedEntries'),
+                  unassignedEntryCount=workbench.get('unassignedEntryCount'))
     if impact is not None:
         report.update(pendingFeatures=[f for f in status['features'] if f['status'] == 'pending'],
-                      unassignedEntries=impact['unassignedEntries'], pendingFeatureIds=impact['pendingFeatureIds'], newEntryCount=impact.get('newEntryCount',0), sourceChanged=impact.get('sourceChanged',False))
+                      pendingFeatureIds=impact['pendingFeatureIds'], newEntryCount=impact.get('newEntryCount',0), sourceChanged=impact.get('sourceChanged',False))
     return report
 
 

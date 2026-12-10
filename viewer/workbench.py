@@ -18,14 +18,14 @@ if __package__:
     from .function_dependencies import derive_function_dependencies
     from .function_data_flow import derive_function_data_flow
     from .tree_status import aggregate_functions, business_tree, document_names
-    from .feature_projection import project_features
+    from .feature_projection import project_features, feature_entry_assignment
 else:
     from implementation import derive_implementations
     from route_map import derive_routes
     from function_dependencies import derive_function_dependencies
     from function_data_flow import derive_function_data_flow
     from tree_status import aggregate_functions, business_tree, document_names
-    from feature_projection import project_features
+    from feature_projection import project_features, feature_entry_assignment
 
 
 LEVELS = ('certain', 'ambiguous', 'unresolved')
@@ -203,14 +203,18 @@ def derive_workbench(index, derived, doc_status=None, *, document_titles=None,
     own_functions = deepcopy(functions)
     if feature_data is None:
         aggregate_functions(functions, sections)
-    for identifier, function in functions.items():
-        owned_entries = (function['entries'] if feature_data is None else
-                         [binding['target'] for binding in function['ownDirectBindings']
-                          if binding['kind'] == 'entry'])
-        for entry in owned_entries:
-            entry_functions[entry].append(identifier)
-    for owned in entry_functions.values():
-        owned.sort()
+    if feature_data is not None:
+        assignment = feature_entry_assignment(index, feature_data)
+        entry_functions = assignment['entryFunctions']
+    else:
+        for identifier, function in functions.items():
+            for entry in function['entries']:
+                entry_functions[entry].append(identifier)
+        for owned in entry_functions.values():
+            owned.sort()
+        unassigned = [entry for entry, owned in entry_functions.items() if not owned]
+        assignment = {'entryFunctions': entry_functions, 'unassignedEntries': unassigned,
+                      'unassignedEntryCount': len(unassigned)}
 
     # Inverted indexes enumerate only pairs with an actual common item, rather
     # than repeatedly intersecting every pair of large method arrays.
@@ -396,8 +400,7 @@ def derive_workbench(index, derived, doc_status=None, *, document_titles=None,
                                                 for section in sections)),
             'sectionText': {section_key(section): document_text(section['body']) for section in sections},
             'apiTree': _api_tree(nodes, entry_functions, functions, derived),
-            'entryFunctions': entry_functions,
-            'unassignedEntries': [entry for entry, owned in entry_functions.items() if not owned],
+            **assignment,
             'sharedData': shared_data, 'sharedMethods': shared_methods,
             'sharedDataByFunction': shared_data_by_function, 'sharedMethodsByFunction': shared_methods_by_function,
             'functionDependencies': function_dependencies,
