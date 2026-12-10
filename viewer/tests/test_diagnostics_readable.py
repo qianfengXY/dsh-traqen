@@ -59,7 +59,9 @@ const kitDetailSourceLink=ev=>({label:ev.file+':'+ev.startLine});
                   + ';\nconst param=' + json.dumps(PARAM) + ';\nconst method=' + json.dumps(METHOD) + ';\n'
                   + setup + UNRESOLVED_CALLS_JS + DIAGNOSTIC_EXPLANATIONS_JS + extra
                   + '\nconsole.log(JSON.stringify(' + expression + '));')
-        result = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True)
+        # Keep the complete contract script off Windows' bounded command line.
+        result = subprocess.run(['node', '-'], input=script, capture_output=True,
+                                text=True, encoding='utf-8', check=True)
         return json.loads(result.stdout)
 
     def test_petclinic_two_diagnostics_are_human_readable_with_raw_source(self):
