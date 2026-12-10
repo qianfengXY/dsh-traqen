@@ -5,10 +5,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -30,6 +34,145 @@ def mapper(body='', namespace='sample.Mapper', doctype=''):
             f'<mapper namespace="{namespace}">{body}</mapper>').encode('utf8')
 
 
+def native_cache_request(action, path):
+    """Run the real ACL helper, exposing no paths, SIDs or native error values."""
+    result = subprocess.run([sys.executable, '-I', str(PLUGIN / 'private-cache-native.py')],
+                            input=json.dumps({'action': action, 'path': str(path)}).encode('utf8'),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10, check=False)
+    if (result.returncode, result.stdout, result.stderr) != (0, b'private-cache-ok' + os.linesep.encode('ascii'), b''):
+        raise AssertionError('OWN fixture native ACL operation rejected')
+
+
+def check_windows_private_acl(path, *, directory):
+    """Independent read-only NTFS/owner/ACE inspection, not a chmod-mode claim."""
+    import ctypes as C
+    from ctypes import wintypes as W
+
+    def require(condition):
+        if not condition:
+            raise AssertionError('OWN fixture NTFS privacy check rejected')
+
+    info = path.lstat()
+    require(not path.is_symlink() and not info.st_file_attributes & 0x400)
+    require(stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    api = C.WinDLL('advapi32', use_last_error=True)
+    void = C.c_void_p
+    kernel.GetCurrentProcess.restype = W.HANDLE
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+    kernel.LocalFree.argtypes = [void]
+    kernel.LocalFree.restype = void
+    kernel.GetVolumePathNameW.argtypes = [W.LPCWSTR, W.LPWSTR, W.DWORD]
+    kernel.GetVolumeInformationW.argtypes = [W.LPCWSTR, W.LPWSTR, W.DWORD, C.POINTER(W.DWORD),
+                                           C.POINTER(W.DWORD), C.POINTER(W.DWORD), W.LPWSTR, W.DWORD]
+    api.OpenProcessToken.argtypes = [W.HANDLE, W.DWORD, C.POINTER(W.HANDLE)]
+    api.GetTokenInformation.argtypes = [W.HANDLE, C.c_int, void, W.DWORD, C.POINTER(W.DWORD)]
+    api.ConvertSidToStringSidW.argtypes = [void, C.POINTER(W.LPWSTR)]
+    api.GetNamedSecurityInfoW.argtypes = [W.LPCWSTR, C.c_int, W.DWORD, C.POINTER(void), C.POINTER(void),
+                                        C.POINTER(void), C.POINTER(void), C.POINTER(void)]
+    api.GetNamedSecurityInfoW.restype = W.DWORD
+    api.GetSecurityDescriptorControl.argtypes = [void, C.POINTER(W.WORD), C.POINTER(W.DWORD)]
+    api.GetAce.argtypes = [void, W.DWORD, C.POINTER(void)]
+
+    volume, filesystem = C.create_unicode_buffer(32768), C.create_unicode_buffer(32)
+    require(kernel.GetVolumePathNameW(str(path), volume, len(volume)))
+    require(kernel.GetVolumeInformationW(volume.value, None, 0, None, None, None, filesystem, len(filesystem)))
+    require(filesystem.value == 'NTFS')  # A non-NTFS runner is a failure, never a skip.
+
+    def sid_string(pointer):
+        text = W.LPWSTR()
+        require(api.ConvertSidToStringSidW(pointer, C.byref(text)))
+        try:
+            return text.value
+        finally:
+            kernel.LocalFree(C.cast(text, void))
+
+    token = W.HANDLE()
+    require(api.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, C.byref(token)))
+    try:
+        needed = W.DWORD()
+        api.GetTokenInformation(token, 1, None, 0, C.byref(needed))
+        require(8 <= needed.value <= 65536)
+        data = C.create_string_buffer(needed.value)
+        require(api.GetTokenInformation(token, 1, data, needed, C.byref(needed)))
+        current = sid_string(C.cast(data, C.POINTER(void))[0])
+    finally:
+        kernel.CloseHandle(token)
+    allowed = {current, 'S-1-5-18', 'S-1-5-32-544'}
+    owner, dacl, descriptor = void(), void(), void()
+    status = api.GetNamedSecurityInfoW(str(path), 1, 0x00000005, C.byref(owner), None,
+                                      C.byref(dacl), None, C.byref(descriptor))
+    try:
+        require(status == 0 and bool(dacl) and sid_string(owner) in allowed)
+        control, revision = W.WORD(), W.DWORD()
+        require(api.GetSecurityDescriptorControl(descriptor, C.byref(control), C.byref(revision)))
+        require(not directory or control.value & 0x1000)
+        acl_revision, _, size, count, _ = struct.unpack('<BBHHH', C.string_at(dacl, 8))
+        require(acl_revision in {2, 4} and 8 <= size <= 65535 and 1 <= count <= 64)
+        full = False
+        for index in range(count):
+            ace = void()
+            require(api.GetAce(dacl, index, C.byref(ace)))
+            kind, flags, length, mask = struct.unpack('<BBHI', C.string_at(ace, 8))
+            require(kind == 0 and not flags & 0x08 and length >= 16)
+            require(not directory or flags & 3 == 3)  # Children inherit only private grants.
+            sid = sid_string(ace.value + 8)
+            require(sid in allowed)
+            full = full or sid == current and mask & 0x001f01ff == 0x001f01ff
+        require(full)
+    finally:
+        if descriptor:
+            kernel.LocalFree(descriptor)
+
+
+def cleanup_owned_fixture(base, parent, identity, *, windows=None):
+    """Never enter tempfile's recursive PermissionError recovery on Windows."""
+    windows = os.name == 'nt' if windows is None else windows
+
+    def checked_root():
+        # base is the exact fresh mkdtemp result, never a caller-computed deletion target.
+        if base.parent != parent or parent.resolve(strict=True) != parent or not base.name.startswith('t87-xml-metadata-test-'):
+            raise AssertionError('OWN fixture cleanup boundary changed')
+        current = base.lstat()
+        if (base.is_symlink() or getattr(current, 'st_file_attributes', 0) & 0x400
+                or (current.st_dev, current.st_ino) != identity):
+            raise AssertionError('OWN fixture cleanup identity changed')
+
+    def readonly_file(function, name, exception):
+        error = exception[1]
+        # Git/snapshot read-only regular files only; never chmod directories or links.
+        target = Path(name)
+        try:
+            target.relative_to(base)
+        except ValueError:
+            raise AssertionError('OWN fixture cleanup escaped') from None
+        if windows and isinstance(error, PermissionError) and getattr(error, 'winerror', None) == 5:
+            for ancestor in (target, *target.parents):
+                if ancestor == base:
+                    break
+                info = ancestor.lstat()
+                if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+                    raise error
+            info = target.lstat()
+            if (function in {os.unlink, os.remove} and stat.S_ISREG(info.st_mode)
+                    and getattr(info, 'st_file_attributes', 0) & 1):
+                target.chmod(0o600)
+                function(name)
+                return
+        raise error
+
+    delays = (0.01, 0.02, 0.04, 0.08, 0.16)
+    for attempt in range(len(delays) + 1):
+        checked_root()
+        try:
+            shutil.rmtree(base, onerror=readonly_file)
+            return
+        except PermissionError as error:
+            if not windows or getattr(error, 'winerror', None) not in {5, 32, 33} or attempt == len(delays):
+                raise  # Permanent denials remain test errors with their native codes.
+            time.sleep(delays[attempt])
+
+
 class Fixture:
     def __init__(self, parent):
         self.repo = parent / 'source'
@@ -37,13 +180,14 @@ class Fixture:
         self.git('init', '--quiet', '--template=', '--object-format=sha1')
         self.put('src/main/java/sample/Mapper.java', JAVA_SOURCE)
 
-    def git(self, *arguments):
+    def git(self, *arguments, input=None):
         env = git_environment()
         env.update(GIT_AUTHOR_NAME='Metadata Fixture', GIT_AUTHOR_EMAIL='fixture@invalid.example',
                    GIT_COMMITTER_NAME='Metadata Fixture', GIT_COMMITTER_EMAIL='fixture@invalid.example',
                    GIT_AUTHOR_DATE='2026-01-01T00:00:00Z', GIT_COMMITTER_DATE='2026-01-01T00:00:00Z')
         result = subprocess.run(['git', *repository_options(self.repo), '-C', str(self.repo), *arguments],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL if input is None else None, input=input,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env=env, check=True, timeout=10)
         return result.stdout.decode('utf8').strip()
 
@@ -61,12 +205,22 @@ class Fixture:
 
 class MapperMetadataTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='t87-xml-metadata-test-')
-        self.base = Path(self.temporary.name).resolve(strict=True)
+        self.base = Path(tempfile.mkdtemp(prefix='t87-xml-metadata-test-')).resolve(strict=True)
+        info = self.base.lstat()
+        self.identity = (info.st_dev, info.st_ino)
+        self.addCleanup(cleanup_owned_fixture, self.base, self.base.parent, self.identity)
+        if os.name == 'nt':
+            native_cache_request('protect-directory', self.base)
+            check_windows_private_acl(self.base, directory=True)
         self.fixture = Fixture(self.base)
 
-    def tearDown(self):
-        self.temporary.cleanup()
+    def assert_private_output(self, path):
+        if os.name == 'nt':
+            check_windows_private_acl(self.base, directory=True)
+            native_cache_request('verify-file', path)
+            check_windows_private_acl(path, directory=False)
+        else:
+            self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
 
     def error(self, reason, function, *arguments, **keywords):
         with self.assertRaises(metadata.MetadataError) as caught:
@@ -184,6 +338,7 @@ class MapperMetadataTests(unittest.TestCase):
         commit = self.fixture.commit()
         output = self.base / 'database-variants.json'
         result = metadata.write_metadata(self.fixture.repo, commit, output)
+        self.assert_private_output(output)
         self.assertEqual((1, 3), (result['mapperFileCount'], result['statementCount']))
         self.assertEqual([{'id': 'selectLogSum', 'kind': 'select'}] * 3, result['mappers'][0]['statements'])
         self.assertEqual({'version', 'sourceCommit', 'javaManifestSha256', 'mapperFileCount',
@@ -243,7 +398,9 @@ class MapperMetadataTests(unittest.TestCase):
         self.fixture.git('worktree', 'add', '--quiet', '--detach', str(selected), commit)
         self.error('unsafe_output', metadata.write_metadata, selected, commit,
                    self.fixture.repo / '.git/not-a-source-output.json')
-        result = metadata.write_metadata(selected, commit, self.base / 'worktree-metadata.json')
+        output = self.base / 'worktree-metadata.json'
+        result = metadata.write_metadata(selected, commit, output)
+        self.assert_private_output(output)
         self.assertEqual(commit, result['sourceCommit'])
 
     def test_fixed_commit_and_project_prefix_not_dirty_workspace(self):
@@ -310,8 +467,15 @@ class MapperMetadataTests(unittest.TestCase):
         self.assertEqual(expected, result['javaManifestSha256'])
 
     def test_selected_repo_symlink_and_unsafe_committed_path_rejected(self):
-        self.fixture.put('bad\\name.xml', mapper())
-        commit = self.fixture.commit()
+        parent = self.fixture.commit()
+        blob = self.fixture.git('hash-object', '-w', '--stdin', input=mapper())
+        entries = self.fixture.git('ls-tree', '-z', parent + '^{tree}').encode('utf8')
+        unsafe_entry = b'100644 blob ' + blob.encode('ascii') + b'\tbad\\name.xml\0'
+        tree = self.fixture.git('mktree', '-z', input=entries + unsafe_entry)
+        commit = self.fixture.git('commit-tree', tree, '-p', parent, '-m', 'unsafe tree fixture')
+        # Git bytes, not Path: Windows must never turn the backslash into a directory.
+        self.assertIn(unsafe_entry, self.fixture.git('ls-tree', '-z', tree).encode('utf8'))
+        self.assertFalse((self.fixture.repo / 'bad').exists())
         self.error('unsafe_path', metadata.collect_metadata, self.fixture.repo, commit)
         alias = self.base / 'repo-alias'
         alias.symlink_to(self.fixture.repo, target_is_directory=True)
@@ -340,10 +504,45 @@ class MapperMetadataTests(unittest.TestCase):
         self.fixture.git('config', 'filter.fixture.smudge', command)
         self.fixture.git('config', 'credential.helper', command)
         self.fixture.put('generator.py', 'raise RuntimeError("' + SENTINEL + '")')
-        result = metadata.collect_metadata(self.fixture.repo, commit)
+        children = []
+        real_popen = subprocess.Popen
+
+        def tracked_popen(*arguments, **keywords):
+            child = real_popen(*arguments, **keywords)
+            children.append(child)
+            return child
+
+        with mock.patch.object(subprocess, 'Popen', side_effect=tracked_popen):
+            result = metadata.collect_metadata(self.fixture.repo, commit)
         self.assertEqual(1, result['statementCount'])
         self.assertFalse(marker.exists())
         self.assertNotIn(SENTINEL, json.dumps(result))
+        self.assertTrue(children)
+        self.assertTrue(all(child.poll() is not None for child in children))
+        self.assertTrue(all(child.stdout is None or child.stdout.closed for child in children))
+        self.assertTrue(all(child.stdin is None or child.stdin.closed for child in children))
+        # The node24 failure started as WinError 32; tempfile then tried unlink
+        # on a directory (WinError 5) and recursively retried. We cannot infer
+        # which external handle held it. Exercise a finite retry budget without
+        # changing the filter/credential assertions or deleting another target.
+        for code in (5, 32, 33):
+            denial = PermissionError(13, 'OWN fixture cleanup denied')
+            denial.winerror = code
+            with self.subTest(cleanup_code=code), \
+                    mock.patch.object(shutil, 'rmtree', side_effect=denial) as remove, \
+                    mock.patch.object(time, 'sleep') as sleep:
+                with self.assertRaises(PermissionError) as caught:
+                    cleanup_owned_fixture(self.base, self.base.parent, self.identity, windows=True)
+                self.assertIs(denial, caught.exception)
+                self.assertEqual(6, remove.call_count)
+                self.assertEqual([mock.call(delay) for delay in (0.01, 0.02, 0.04, 0.08, 0.16)], sleep.call_args_list)
+                self.assertTrue(all(call.args == (self.base,) for call in remove.call_args_list))
+        with mock.patch.object(shutil, 'rmtree', side_effect=[denial, None]) as remove, \
+                mock.patch.object(time, 'sleep') as sleep:
+            cleanup_owned_fixture(self.base, self.base.parent, self.identity, windows=True)
+            self.assertEqual(2, remove.call_count)
+            sleep.assert_called_once_with(0.01)
+        self.assertTrue(self.fixture.repo.is_dir())  # Mocks never remove the actual fixture.
 
     def test_tree_and_aggregate_and_output_limits_fail_explicitly(self):
         self.fixture.put('one.xml', mapper('<select id="one"/>'))
@@ -367,7 +566,16 @@ class MapperMetadataTests(unittest.TestCase):
         commit = self.fixture.commit()
         output = self.base / 'metadata.json'
         result = metadata.write_metadata(self.fixture.repo, commit, output)
-        self.assertEqual(0o600, stat.S_IMODE(output.stat().st_mode))
+        self.assert_private_output(output)
+        if os.name == 'nt':
+            hardlink = self.base / 'owned-hardlink.json'
+            os.link(output, hardlink)
+            try:
+                with self.assertRaises(AssertionError):
+                    check_windows_private_acl(output, directory=False)
+            finally:
+                hardlink.unlink()
+            self.assert_private_output(output)
         self.assertEqual(result, json.loads(output.read_text('utf8')))
         self.assertLessEqual(output.stat().st_size, 2 * 1024 * 1024)
         self.assertNotIn(SENTINEL, output.read_text('utf8'))
@@ -398,8 +606,7 @@ class MapperMetadataTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, check=False)
         self.assertEqual((0, b'', b''), (result.returncode, result.stdout, result.stderr))
         self.assertEqual(1, json.loads(output.read_bytes())['statementCount'])
-        if os.name != 'nt':
-            self.assertEqual(0o600, stat.S_IMODE(output.stat().st_mode))
+        self.assert_private_output(output)
         self.assertNotIn(SENTINEL, output.read_text('utf8'))
 
     def test_missing_fchmod_uses_guarded_chmod_and_does_not_swallow_failure(self):
@@ -412,6 +619,7 @@ class MapperMetadataTests(unittest.TestCase):
                 result = metadata.write_metadata(self.fixture.repo, commit, output)
                 chmod.assert_called_once_with(output, 0o600)
             self.assertEqual(commit, result['sourceCommit'])
+            self.assert_private_output(output)
             with mock.patch.object(os, 'chmod', side_effect=OSError(SENTINEL)):
                 self.error('output_failure', metadata.write_metadata, self.fixture.repo, commit,
                            self.base / 'chmod-failure.json')
@@ -424,6 +632,7 @@ class MapperMetadataTests(unittest.TestCase):
         result = subprocess.run([*command, '--repo', str(self.fixture.repo), '--commit', commit, '--out', str(output)],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, check=False)
         self.assertEqual((0, b'', b''), (result.returncode, result.stdout, result.stderr))
+        self.assert_private_output(output)
         self.assertEqual(1, json.loads(output.read_bytes())['statementCount'])
         bad_arguments = [
             ['--repo', str(self.fixture.repo), '--commit', SENTINEL, '--out', str(output)],
@@ -435,7 +644,7 @@ class MapperMetadataTests(unittest.TestCase):
                                     stderr=subprocess.PIPE, timeout=15, check=False)
             self.assertEqual(1, result.returncode)
             self.assertEqual(b'', result.stdout)
-            self.assertRegex(result.stderr.decode('ascii'), r'\Axml-metadata: [a-z_]+\n\Z')
+            self.assertRegex(result.stderr.decode('ascii'), r'\Axml-metadata: [a-z_]+' + re.escape(os.linesep) + r'\Z')
             for forbidden in [SENTINEL, CONFIG_SENTINEL, str(self.base), 'Traceback', 'fatal:']:
                 self.assertNotIn(forbidden, result.stderr.decode('ascii'))
 
