@@ -4,10 +4,13 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACKAGE))
+from code_index import CodeIndexLimitError
 SPEC = importlib.util.spec_from_file_location('owned_diagnostics_test', PACKAGE / 'diagnostics.py')
 diagnostics = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(diagnostics)
@@ -37,6 +40,10 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn(value['code'], diagnostics.CODES)
         self.assertEqual(marker, diagnostics.MARKER_PREFIX + json.dumps(value, separators=(',', ':')))
         return value
+
+    def test_code_index_size_has_a_value_free_dedicated_code(self):
+        self.assertEqual(self.value(CodeIndexLimitError(SECRET), 'CODE_VERIFY')['code'], 'CODE_INDEX_TOO_LARGE')
+        self.assertEqual(self.value(ValueError(SECRET), 'AI_PREPARE')['code'], 'INPUT_INVALID')
 
     def test_canonical_marker_has_only_fixed_fields(self):
         self.assertEqual(diagnostics.diagnostic_marker(PermissionError(SECRET), 'CODE_RENDER'),

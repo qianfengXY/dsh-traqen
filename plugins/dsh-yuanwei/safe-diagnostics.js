@@ -14,7 +14,7 @@ export const DIAGNOSTIC_PHASES = Object.freeze([
 export const DIAGNOSTIC_CODES = Object.freeze([
   'CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING', 'STORAGE_FULL',
   'INPUT_INVALID', 'ENCODING_FAILED', 'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED',
-  'IO_FAILED', 'INTERNAL_FAILURE',
+  'IO_FAILED', 'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE',
 ]);
 const phases = new Set(DIAGNOSTIC_PHASES), codes = new Set(DIAGNOSTIC_CODES);
 const phaseLabels = Object.freeze({
@@ -23,6 +23,7 @@ const phaseLabels = Object.freeze({
   STAGE_WRITE: '进度记录', INTERNAL: '分析',
 });
 const codeMessages = Object.freeze({
+  CODE_INDEX_TOO_LARGE: '本地代码图超过256 MiB处理上限；请选择更小的工程范围，原结果保持不变。',
   CACHE_ACCESS_DENIED: '缓存访问被拒绝；请重试，若持续发生请检查访问权限。',
   CACHE_SHARING_BUSY: '缓存文件正被占用；请稍后重试。',
   ARTIFACT_MISSING: '所需文件缺失；请重新分析。',

@@ -11,7 +11,7 @@ DSH 插件：把已提交的 Java 工程组织成 **业务功能 → 接口 → 
 - 从源码构建另需 Maven **3.9+**。首次 Maven 构建需获取公共依赖；无需 npm 依赖安装。
 - DSH 启动环境须能找到 Python 3.10+（Windows 优先 `py -3`）、`git`、`java`，或为 Java 设置 `JAVA_HOME`。
 
-## Windows（v0.1.1）
+## Windows（本版未在 Windows 上重新验证）
 
 
 - 安装 Git for Windows、Python **3.10+**（建议安装 `py` 启动器）和 JDK **17+**，确保 DSH 的启动环境 PATH 可找到工具。可在终端检查 `git --version`、`py -3 --version`、`java -version`；插件不会修改系统 PATH 或重启 DSH。

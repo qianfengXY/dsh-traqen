@@ -29,6 +29,7 @@ final class ConfigLinkage {
     private final Map<VariableDeclarator, List<Key>> injected = new IdentityHashMap<>();
     private final Map<Parameter, List<Key>> parameters = new IdentityHashMap<>();
     private final List<Binding> bindings = new ArrayList<>();
+    private final Set<String> bindingGetterNames = new HashSet<>();
     private final Set<String> propertyRoots = new HashSet<>();
     private final SortedMap<String, Reader> methods = new TreeMap<>();
 
@@ -41,6 +42,7 @@ final class ConfigLinkage {
     }
     private Map<String, Object> run(Map<String, Object> input) {
         for (Source source : sources) declarations(source);
+        for (Binding binding : bindings) bindingGetterNames.add(getterName(binding.variable));
         List<Map<String, Object>> oldNodes = maps(input.get("nodes"));
         for (Map<String, Object> node : oldNodes) if ("symbol".equals(node.get("kind"))) {
             for (Source source : sources) {
@@ -293,7 +295,10 @@ final class ConfigLinkage {
                 || type.asReferenceType().getAllAncestors().stream().anyMatch(t -> ENV.contains(t.getQualifiedName())));
     }
     private void getter(Source source, Map<String, Object> symbol, MethodCallExpr call) {
-        if (!call.getArguments().isEmpty()) return;
+        // Both explicit and generated getter proofs require getterName(binding.variable).
+        // Filter globally, not by lexical owner: aliases and inherited getters still need
+        // the original receiver/target resolution below, including shadowing checks.
+        if (!call.getArguments().isEmpty() || !bindingGetterNames.contains(call.getNameAsString())) return;
         Source receiver;
         try {
             String type = call.getScope().isPresent() ? call.getScope().orElseThrow().calculateResolvedType().asReferenceType().getQualifiedName() : source.name;

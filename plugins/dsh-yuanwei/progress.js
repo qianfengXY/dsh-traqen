@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {renameRetrySync} from './resilience.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ensurePrivateDirectory} from './private-cache.js';
@@ -26,10 +27,66 @@ export function applyProgress(p,event,now=Date.now()){
  if(event.terminal){p.outcome=event.terminal==='ready'?(p.groups.some(g=>g.status==='failed')?'partial':'complete'):event.terminal;if(event.terminal!=='ready')p.groups=p.groups.map(g=>['passed','cached','failed','stopped'].includes(g.status)?g:{...g,status:'cancelled'});p.state=event.terminal;p.finishedAt=now;p.etaMs=null;if(event.terminal==='ready')p.percent=100;for(const s of p.stages)if(s.state==='running'){s.state=event.terminal==='ready'?'done':event.terminal==='cancelled'?'cancelled':'failed';s.finishedAt=now;}}
  return p;
 }
-/** Metadata only; same-run CAS and atomic replacement prevent old callbacks winning. */
+// Identity of an atomic journal generation, not merely its run ID. A peer may
+// replace the file while this instance is still receiving old-run callbacks.
+const statStamp=s=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs,s.mode,s.nlink,s.uid].join(':');
+function journalStamp(file){
+ try{
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1n||s.size>64n*1024n*1024n)throw Error('Invalid progress journal');
+  return statStamp(s);
+ }catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+/** Best-effort metadata only; fenced writes never interrupt actual analysis. */
 export class ProgressJournal{
  constructor(cache,root){this.file=path.join(cache,'analysis-progress.json');this.root=root;}
- read(){try{const s=fs.lstatSync(this.file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>16*1024*1024)return null;const v=JSON.parse(fs.readFileSync(this.file,'utf8'));return v.version===1&&v.root===this.root&&typeof v.analysis?.runId==='string'?v:null;}catch{return null;}}
- save(analysis,{begin=false}={}){if(!analysis?.runId)return false;const old=this.read();if(old&&old.analysis.runId!==analysis.runId&&!begin)return false;if(old&&old.analysis.startedAt>analysis.startedAt)return false;const temp=this.file+'.'+randomUUID()+'.tmp';try{ensurePrivateDirectory(path.dirname(this.file));fs.writeFileSync(temp,JSON.stringify({version:1,root:this.root,analysis}),{mode:0o600,flag:'wx'});fs.renameSync(temp,this.file);return true;}finally{try{fs.unlinkSync(temp);}catch{}}}
+ read(){try{const s=fs.lstatSync(this.file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>64*1024*1024)return null;const v=JSON.parse(fs.readFileSync(this.file,'utf8'));return v.version===1&&v.root===this.root&&typeof v.analysis?.runId==='string'?v:null;}catch{return null;}}
+ save(analysis,{begin=false}={}){
+  if(typeof analysis?.runId!=='string'||!analysis.runId||!Number.isFinite(analysis.startedAt))return false;
+  if(!begin&&analysis.state==='running'&&this.lastRunId===analysis.runId&&this.lastStartedAt===analysis.startedAt&&this.lastBytes>262144&&Date.now()-this.lastSavedAt<Math.min(5000,this.lastBytes/1048576*1000))return false;
+  const lock=this.file+'.lock',token=randomUUID(),temp=this.file+'.'+randomUUID()+'.tmp';let fd,lockIdentity,lockContents='';
+  const ownsLock=()=>{
+   try{return lockIdentity!==undefined&&journalStamp(lock)===lockIdentity&&fs.readFileSync(lock,'utf8')===lockContents&&journalStamp(lock)===lockIdentity;}catch{return false;}
+  };
+  try{
+   ensurePrivateDirectory(path.dirname(this.file));
+   // Separate from the analysis/run lock. Contention or an orphan here only
+   // drops temporary progress snapshots; it must never block actual analysis.
+   // Do not steal an orphan: an old process may still be between CAS and rename.
+   fd=fs.openSync(lock,'wx',0o600);lockIdentity=statStamp(fs.fstatSync(fd,{bigint:true}));
+   fs.writeFileSync(fd,token);lockContents=token;
+   lockIdentity=statStamp(fs.fstatSync(fd,{bigint:true}));
+   if(!ownsLock())return false;
+   const before=journalStamp(this.file);
+   let old=null;
+   if(before!==null){
+    if(before===this.lastStamp)old=this.lastRecord;
+    else{
+     const record=this.read();
+     if(!record||journalStamp(this.file)!==before)return false;
+     old=record.analysis;
+    }
+    if(!old||!Number.isFinite(old.startedAt))return false;
+    if(old.runId!==analysis.runId){if(!begin||old.startedAt>=analysis.startedAt)return false;}
+    else if(old.startedAt!==analysis.startedAt||(old.state!=='running'&&analysis.state==='running'))return false;
+   }
+   const bytes=Buffer.from(JSON.stringify({version:1,root:this.root,analysis}));
+   if(bytes.length>64*1024*1024)return false;
+   fs.writeFileSync(temp,bytes,{mode:0o600,flag:'wx'});
+   if(!ownsLock()||journalStamp(this.file)!==before)return false;
+   renameRetrySync(temp,this.file);
+   this.lastStamp=journalStamp(this.file);
+   // Never cache the caller's mutable analysis object as the expected identity.
+   this.lastRecord={runId:analysis.runId,startedAt:analysis.startedAt,state:analysis.state};
+   this.lastRunId=analysis.runId;this.lastStartedAt=analysis.startedAt;this.lastBytes=bytes.length;this.lastSavedAt=Date.now();
+   return true;
+  }catch{return false;} // begin, serialization, lock and rename are all nonfatal.
+  finally{
+   try{fs.unlinkSync(temp);}catch{}
+   // A replaced inode/token is someone else's lock, even on a failure path.
+   if(ownsLock())try{fs.unlinkSync(lock);}catch{}
+   if(fd!==undefined)try{fs.closeSync(fd);}catch{}
+  }
+ }
  restore(){const v=this.read();if(!v)return null;const a=v.analysis;if(a.state==='running'){a.state='cancelled';a.cancelReason='插件重载或任务中断；已核对分组保留，请手动续跑';a.finishedAt=a.progress?.updatedAt??a.startedAt;a.elapsedMs=Math.max(0,a.finishedAt-a.startedAt);if(a.progress){a.progress.state='interrupted';a.progress.requiresManualResume=true;a.progress.etaMs=null;}}if(a.progress)a.progress.restored=true;return a;}
 }

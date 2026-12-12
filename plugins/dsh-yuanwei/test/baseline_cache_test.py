@@ -64,6 +64,7 @@ class BaselineCacheTest(unittest.TestCase):
         product.java_run, product.PACKAGE = java, PACKAGE
         snapshot = types.ModuleType('snapshot')
         snapshot.snapshot = export
+        snapshot.repository_context = mock.Mock(side_effect=lambda repo: (Path(repo), ''))
         privacy = types.ModuleType('_yuanwei_viewer.plugin_privacy')
         privacy.plugin_index = lambda value: value
         metadata = types.ModuleType('xml_mapper_metadata')
@@ -75,7 +76,7 @@ class BaselineCacheTest(unittest.TestCase):
                         'xml_mapper_metadata': metadata, '_yuanwei_viewer.plugin_privacy': privacy}
         spec = importlib.util.spec_from_file_location('owned_feature_reuse_test', PACKAGE / 'feature_reuse.py')
         module = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(sys.modules, replacements):
+        with mock.patch.object(sys, 'path', [str(PACKAGE), *sys.path]), mock.patch.dict(sys.modules, replacements):
             spec.loader.exec_module(module)
         return module, replacements
 

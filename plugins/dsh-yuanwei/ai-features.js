@@ -1,11 +1,15 @@
 import * as fs from 'node:fs/promises';
+import {renameRetry} from './resilience.js';
+import { publishedAnalysis, stageGraphPointer } from './published-pointer.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
 import { SafeError, run, runPython, git } from './core.js';
+import {stagePreparedAssets} from './prepared-assets.js';
 import {directorySyncSupported} from './platform.js';
 import {extractScopedPatch,patchProtocol,patchOutputBudget,patchRequest} from './patch-contracts.js';
 import {saveCallAudit} from './failure-audit.js';
+import {readOwnedJson,readInputIndex,inputDigest} from './input-reference.js';
 
 const PACKAGE = path.dirname(fileURLToPath(import.meta.url));
 export const AI_PROMPT_VERSION = 'yuanwei-features-v3';
@@ -167,7 +171,7 @@ export async function atomicJson(target, value, root) {
   const handle = await fs.open(temp, 'wx', 0o600);
   try { await handle.writeFile(JSON.stringify(value, null, 2)); await handle.sync(); } finally { await handle.close(); }
   await noLinks(target, root);
-  await fs.rename(temp, target);
+  await renameRetry(temp, target);
   // Persist the rename before any network request is admitted.
   // Windows does not expose directory handles through this API; the file was synced above.
   if(directorySyncSupported()){
@@ -224,19 +228,23 @@ export class AIFeatureService {
     return { root: state.root, cache, build, buildId: state.buildId, revision: state.revision, commit: state.analyzedCommit };
   }
   async prepare(state, selection, signal) {
+    signal?.throwIfAborted();
     const context = await this.context(state), chosen = selectionValue(selection);
     if (typeof this.llm?.stream !== 'function') throw new SafeError('DSH LLM 服务不可用');
     const input = path.join(context.build, `ai-input-${randomUUID()}.json`);
     const args = [path.join(PACKAGE, 'ai_bridge.py'), 'prepare', '--index', path.join(context.build, 'index.json'), '--snapshot', path.join(context.build, 'snapshot'),
-      '--out', path.join(context.build, 'view.html'), '--cache-root', context.cache, '--input', input, '--repo', context.root];
+      '--out', path.join(context.build, 'view.html'), '--cache-root', context.cache, '--input', input, '--repo', context.root, '--expected-commit', context.commit];
+    // Preparation only consumes the verified bundle; Java belongs to the explicit
+    // code stage. This deadline can no longer cancel a hidden 180–1800s JVM.
+    signal?.throwIfAborted();
     const info = JSON.parse((await this.runner(this.python, args, { timeout: 120000, limit: 65536, signal })).toString());
+    signal?.throwIfAborted();
     await noLinks(input, this.cacheRoot);
-    const raw = await fs.readFile(input, 'utf8');
-    if (Buffer.byteLength(raw) > 64 * 1024 * 1024) throw new SafeError('本地核对输入超过安全限制；代码图已保留，未调用模型');
-    const inputs = JSON.parse(raw);
+    const {value:inputs} = await readOwnedJson(input,this.cacheRoot,64*1024*1024);
+    if(inputs.schemaVersion==='0.2' && inputDigest(inputs)!==inputs.inputDigest)throw new SafeError('AI 输入摘要不一致');
+    if(inputs.schemaVersion!=='0.2' && Buffer.byteLength(JSON.stringify(inputs))>1024*1024)throw new SafeError('旧版 AI 输入超过限制');
     if (inputs.sourceCommit !== context.commit || inputs.inputDigest !== info.inputDigest) throw new SafeError('AI 固定提交输入不一致');
     if (!inputs.modelInput || inputs.modelInput.sourceCommit !== context.commit) throw new SafeError('AI 最小化输入无效');
-    const requestText = JSON.stringify(inputs.modelInput);
     const estimate = { ...Object.fromEntries(['files', 'documentFiles', 'sourceBytes', 'sourceCommit', 'inputDigest', 'skippedDocuments']
       .filter(key => Object.hasOwn(info, key)).map(key => [key, info[key]])), ...chosen, promptVersion: AI_PROMPT_VERSION, ready: true };
     if (inputs.groupPlan) {
@@ -244,37 +252,58 @@ export class AIFeatureService {
       await noLinks(this.planRoot, this.planRoot); await fs.mkdir(this.planRoot, { recursive: true, mode: 0o700 });
       await atomicJson(path.join(this.planRoot, identity + '.json'), { identity, plan: inputs.groupPlan }, this.planRoot);
     }
-    return { context, chosen, inputs, input, requestText, estimate };
+    // Grouped/estimate/update paths do not materialize a full-model JSON string.
+    return { context, chosen, inputs, input, get requestText(){return JSON.stringify(inputs.modelInput);}, estimate };
+  }
+  async fullInput(prepared) {
+    if(prepared.inputs.schemaVersion==='0.2' && !prepared.inputs.index){
+      const index=await readInputIndex(prepared.inputs,{directory:prepared.context.build,cacheRoot:prepared.context.cache,sourceCommit:prepared.context.commit});
+      // Non-enumerable: never serialize/re-sign a hydrated graph into the receipt.
+      Object.defineProperty(prepared.inputs,'index',{value:index,enumerable:false});
+    }
+    return prepared.inputs;
   }
   async planIdentity(root, commit) {
     const jar = await fs.readFile(path.join(PACKAGE, 'runtime', 'traqen-java.jar'));
     const rules = await fs.readFile(path.join(PACKAGE, 'source-rules.json'));
-    return createHash('sha256').update(root).update(commit).update(jar).update(rules).digest('hex');
+    return createHash('sha256').update('prepared-bundle-v4').update(root).update(commit).update(jar).update(rules).digest('hex');
   }
-  async refreshProjection(state) { return (await import('./pending-projection.js')).refreshProjection(this,state); }
-  async estimatePlan(state, selection, mode) {
+  async refreshProjection(state, options) { return (await import('./pending-projection.js')).refreshProjection(this,state,options); }
+  async estimatePlan(state, selection, mode, {signal,scaleOnly=false} = {}) {
+    signal?.throwIfAborted();
     if (!state.root || !state.desiredCommit) return null;
     const identity = await this.planIdentity(state.root, state.desiredCommit), file = path.join(this.planRoot, identity + '.json');
     let plan,prepared;
     try { if(mode==='update')throw Error('targeted plan'); const value = JSON.parse(await fs.readFile(await noLinks(file, this.planRoot), 'utf8')); if (value.identity === identity) plan = value.plan; } catch { /* Not prepared yet. */ }
+    // Pre-v4 code cannot feed prepare. Estimate only from published code
+    // counts; execution will parse and build the real plan under v4 checks.
+    if (scaleOnly && !plan && mode!=='update') {
+      const scale=state.publishedScale??state.analysis?.progress?.scale;
+      const entries=[scale?.httpEndpoints,scale?.scheduledJobs??0];
+      if(!entries.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+      return {mode:'scale',estimatedCalls:entries[0]+entries[1]+1};
+    }
     if (mode!=='update' && !plan && state.analyzedCommit === state.desiredCommit && BUILD.test(state.buildId ?? '') && state.graphPath) {
       // Preview is deterministic, never a model request. Do not mutate published artifacts.
       const source = await noLinks(path.join(state.cache, state.buildId), this.cacheRoot);
       const cache = path.join(this.cacheRoot, 'feature-plan-work'), buildId = 'build-' + randomUUID(), build = path.join(cache, buildId);
-      await noLinks(build, this.cacheRoot); await fs.mkdir(build, { recursive: true, mode: 0o700 });
-      await fs.copyFile(path.join(source, 'index.json'), path.join(build, 'index.json'));
-      await fs.cp(path.join(source, 'snapshot'), path.join(build, 'snapshot'), { recursive: true, dereference: false });
-      try { await fs.copyFile(path.join(source, 'snapshot-source.json'), path.join(build, 'snapshot-source.json')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      prepared = await this.prepare({ ...state, cache, buildId, graphPath: path.join(build, 'view.html'), state: 'current', running: null }, selection);
+      await noLinks(cache, this.cacheRoot); await fs.mkdir(cache, { recursive: true, mode: 0o700 });
+      signal?.throwIfAborted();
+      await stagePreparedAssets({source, destination:build, cacheRoot:this.cacheRoot, noLinks});
+      signal?.throwIfAborted();
+      prepared = await this.prepare({ ...state, cache, buildId, graphPath: path.join(build, 'view.html'), state: 'current', running: null }, selection, signal);
       plan = prepared.inputs.groupPlan;
     }
     if(mode==='update'){
-      const projection=await this.refreshProjection(state);if(!projection)return null;
+      signal?.throwIfAborted();
+      const projection=await this.refreshProjection(state,{readOnly:true,signal});signal?.throwIfAborted();if(!projection)return null;
       const projectedState={...state,cache:projection.cache,buildId:projection.buildId,graphPath:path.join(projection.build,'view.html'),state:'current',running:null};
-      prepared=await this.prepare(projectedState,selection);
+      prepared=await this.prepare(projectedState,selection,signal);
       const data=JSON.parse(await fs.readFile(path.join(projection.build,'feature-projection.json'),'utf8')),impact=JSON.parse(await fs.readFile(path.join(projection.build,'feature-impact.json'),'utf8'));
+      await this.fullInput(prepared);
       return (await import('./evolution-budget.js')).evolutionRequestEstimate(data,impact,prepared.inputs);
     }
+    signal?.throwIfAborted();
     if (!plan) return null;
     let cache = { cacheHits: 0, estimatedCalls: 1 };
     if (plan.mode === 'grouped') {
@@ -302,7 +331,7 @@ export class AIFeatureService {
     return JSON.parse((await this.runner(this.python, [path.join(PACKAGE, 'group_bridge.py'), command,
       '--index', path.join(context.build, 'index.json'), '--snapshot', path.join(context.build, 'snapshot'),
       '--out', path.join(context.build, 'view.html'), '--cache-root', context.cache,
-      '--input', path.join(context.build, 'ai-input.json'), '--repo', context.root,
+      '--input', path.join(context.build, 'ai-input.json'), '--repo', context.root, '--expected-commit',context.commit,
       ...Object.entries(extra).flatMap(([key, value]) => ['--' + key, value])], { timeout: 180000, limit: 65536, signal })).toString());
   }
   /** Draft into an unpublished parse build. Publication belongs to the full pipeline. */
@@ -407,7 +436,7 @@ export class AIFeatureService {
     const prepared = await this.prepare(staged, selection, options.signal);
     if (options.current && !options.current()) throw new SafeError('功能更新已取消；未调用模型');
     this.records.set(state.workspaceId, { updateFeatureIds: ids });
-    if(data.features.some(f=>f.parent!=null)){const {evolveFeatures}=await import('./feature-evolution.js');return evolveFeatures(this,state,result,prepared,data,impact,options);}
+    if(data.features.some(f=>f.parent!=null)){await this.fullInput(prepared);const {evolveFeatures}=await import('./feature-evolution.js');return evolveFeatures(this,state,result,prepared,data,impact,options);}
     const { updateGroups } = await import('./feature-updates.js');
     return updateGroups(this, state, result, prepared, data, ids, options);
   }
@@ -458,13 +487,10 @@ export class AIFeatureService {
       }
       if (finish !== 'stop') throw new SafeError('AI 响应失败、取消或被截断；旧图保持不变');
       const data = parseFeatureResponse(text);
-      if (data.source?.indexCommit !== context.commit || data.source?.analyzer !== inputs.index.analyzer.version || data.source?.draftedBy !== 'ai') throw new SafeError('AI 响应来源不匹配；旧图保持不变');
+      if (data.source?.indexCommit !== context.commit || data.source?.analyzer !== (inputs.modelInput?.index??inputs.index).analyzer.version || data.source?.draftedBy !== 'ai') throw new SafeError('AI 响应来源不匹配；旧图保持不变');
       if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 结果未发布');
       const buildId = `build-${randomUUID()}`, build = path.join(context.cache, buildId);
-      await noLinks(build, this.cacheRoot); await fs.mkdir(build, { mode: 0o700 });
-      await assertTree(path.join(context.build, 'snapshot'), this.cacheRoot);
-      await fs.cp(path.join(context.build, 'snapshot'), path.join(build, 'snapshot'), { recursive: true, dereference: false, errorOnExist: true });
-      await fs.copyFile(path.join(context.build, 'index.json'), path.join(build, 'index.json'));
+      await stagePreparedAssets({source:context.build, destination:build, cacheRoot:this.cacheRoot, noLinks});
       await fs.copyFile(prepared.input, path.join(build, 'ai-input.json'));
       await fs.copyFile(requestAudit, path.join(build, 'ai-request.json'));
       await fs.copyFile(responseAudit, path.join(build, 'ai-response.json'));
@@ -475,16 +501,19 @@ export class AIFeatureService {
       await atomicJson(path.join(build, 'ai-features.json'), data, this.cacheRoot);
       const result = JSON.parse((await this.runner(this.python, [path.join(PACKAGE, 'ai_bridge.py'), 'render', '--index', path.join(build, 'index.json'),
         '--snapshot', path.join(build, 'snapshot'), '--out', path.join(build, 'view.html'), '--cache-root', context.cache,
-        '--input', path.join(build, 'ai-input.json'), '--features', path.join(build, 'ai-features.json'), '--repo', context.root],
+        '--input', path.join(build, 'ai-input.json'), '--features', path.join(build, 'ai-features.json'), '--repo', context.root, '--expected-commit', context.commit],
       { timeout: 180000, limit: 65536, signal: controller.signal })).toString());
       assertVerifiedRender(result);
       if (!this.current(state, context, controller.signal) || await git(context.root, 'rev-parse', '--verify', 'HEAD^{commit}') !== context.commit || !this.current(state, context, controller.signal)) throw new SafeError('提交已变化；AI 结果未发布，旧图保持不变');
       const previous = JSON.parse(await fs.readFile(path.join(context.cache, 'last-good.json'), 'utf8'));
       if (previous.buildId !== context.buildId || previous.analyzedCommit !== context.commit || previous.root !== context.root) throw new SafeError('图缓存已变化；AI 结果未发布');
       const accepted = { version: 1, buildId, sourceCommit: context.commit, root: context.root, generation: data.generation };
-      await atomicJson(path.join(context.cache, 'ai-last-good.json'), accepted, this.cacheRoot);
+      const analysis = await publishedAnalysis(context.cache, previous);
+      const pointer = await stageGraphPointer(context.cache, { ...previous, buildId, analysis, ai: accepted });
       if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 结果未发布');
-      await atomicJson(path.join(context.cache, 'last-good.json'), { ...previous, buildId, ai: accepted }, this.cacheRoot);
+      await atomicJson(path.join(context.cache, 'ai-last-good.json'), pointer.ai, this.cacheRoot);
+      if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 结果未发布');
+      await atomicJson(path.join(context.cache, 'last-good.json'), pointer, this.cacheRoot);
       if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 结果未发布');
       state.buildId = buildId; state.graphPath = path.join(build, 'view.html');
       update({ state: 'ready', finishedAt: this.now(), usage, result, reason: undefined, buildId });

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import re
@@ -17,7 +18,16 @@ def diagnostic_text_only(before, after):
         return re.sub(r'new\s+(?:IllegalArgumentException|IllegalStateException)\s*\([^;]*', message, source).strip()
     return before != after and normalize(before) == normalize(after)
 
-from product_incremental import fingerprints, java_run, PACKAGE
+from code_index import read_owned_code_index
+from fingerprint_bundle import BundleValidationError, load_bundle
+from snapshot import repository_context
+
+PACKAGE = Path(__file__).resolve().parent
+# Import the owned pure incremental library without importing its Java producer.
+_RUNTIME = str(PACKAGE / 'runtime')
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+BUNDLE_ERROR = 'Fingerprint bundle unavailable; explicit rebuild required'
 
 
 def java():
@@ -28,6 +38,7 @@ def java():
 
 def current_baseline(data, inputs, directory, cache, repo, executable):
     """Rebuild the AI sourceCommit with today's analyzer, never yesterday's graph/FP format."""
+    from product_incremental import java_run
     from snapshot import snapshot as export_snapshot
     from _yuanwei_viewer.plugin_privacy import plugin_index
     commit = data['source']['indexCommit']
@@ -51,15 +62,49 @@ def current_baseline(data, inputs, directory, cache, repo, executable):
     return plugin_index(json.loads(output.read_bytes())), source
 
 
-def project(data, inputs, original, index, snapshot, directory, cache, previous):
+def project(data, inputs, original, index, snapshot, directory, cache, previous, *,
+            trusted_repo=None, trusted_commit=None, trusted_previous_commit=None):
     from incremental.features import affected_features
-    executable = java()
-    # The immutable pointer's root is checked by accepted_features before entry.
-    proof = json.loads((directory / 'snapshot-source.json').read_bytes())
-    repo = proof['root']
-    old_index, old_snapshot = current_baseline(data, inputs, directory, cache, repo, executable)
-    old_fp = fingerprints(old_index, old_snapshot, directory, cache, executable, 'baseline-', force=True)
-    new_fp = fingerprints(index, snapshot, directory, cache, executable, force=True)
+    from _yuanwei_viewer.plugin_privacy import plugin_index
+    # Host-pinned identity is the only trust source. Neither AI metadata nor the
+    # snapshot proof may choose the repository or either commit.
+    try:
+        if trusted_repo is None or any(not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
+                                       for commit in (trusted_commit, trusted_previous_commit)):
+            raise ValueError(BUNDLE_ERROR)
+        if (index['source']['commit'] != trusted_commit
+                or data['source']['indexCommit'] != trusted_previous_commit
+                or inputs['sourceCommit'] != trusted_previous_commit):
+            raise ValueError(BUNDLE_ERROR)
+        directory, snapshot, cache = Path(directory), Path(snapshot), Path(cache)
+        repo = Path(trusted_repo).resolve(strict=True)
+        git_root, _ = repository_context(repo)
+        common = dict(cache_root=cache, trusted_repo=repo, trusted_git_root=git_root)
+        new_fp, after = load_bundle(directory=directory, index_path=directory / 'index.json',
+                                    snapshot=snapshot, trusted_commit=trusted_commit, **common)
+        current_index = plugin_index(read_owned_code_index(directory / 'index.json', cache))
+        if current_index != index:
+            raise ValueError(BUNDLE_ERROR)
+        if trusted_previous_commit == trusted_commit:
+            old_index, old_snapshot = current_index, snapshot
+            old_fp, before = deepcopy(new_fp), deepcopy(after)
+        else:
+            previous = Path(previous)
+            old_snapshot = previous / 'snapshot'
+            old_args = dict(index_path=previous / 'index.json', snapshot=old_snapshot,
+                            trusted_commit=trusted_previous_commit, **common)
+            try:
+                old_fp, before = load_bundle(directory=directory, prefix='previous-', **old_args)
+            except BundleValidationError:
+                # Only an already valid old v4 is a fallback; never run a producer.
+                old_fp, before = load_bundle(directory=previous, **old_args)
+            old_index = plugin_index(read_owned_code_index(previous / 'index.json', cache))
+            if old_index['source']['commit'] != trusted_previous_commit:
+                raise ValueError(BUNDLE_ERROR)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
+        raise ValueError(BUNDLE_ERROR) from None
+    # Diagnostic normalization must not mutate the validated bundle's mapping.
+    new_fp = deepcopy(new_fp)
     # Diagnostic-message punctuation is not a functional prose change. Do not
     # change hashes for return values, validation codes, paths or other literals.
     old_by = {n['id']: n for n in old_index['nodes']}
@@ -163,8 +208,6 @@ def project(data, inputs, original, index, snapshot, directory, cache, previous)
     result['deletedEntries'] = deleted
     previous_unassigned = {e if isinstance(e, str) else e.get('node') for e in data.get('unassigned', {}).get('entries', [])}
     result['entryReviewIds'] = [r['node'] for r in result['unassignedEntries'] if r['isNew'] or r['node'] not in previous_unassigned]
-    before = json.loads((directory / 'baseline-file-facts.json').read_bytes())['files']
-    after = json.loads((directory / 'file-facts.json').read_bytes())['files']
     changed_files = [name for name in sorted(set(before) | set(after)) if before.get(name, {}).get('apiSha256') != after.get(name, {}).get('apiSha256') or [(m.get('className'),m.get('methodName'),m.get('parameterTypes'),m.get('sha256')) for m in before.get(name, {}).get('methods',[])] != [(m.get('className'),m.get('methodName'),m.get('parameterTypes'),m.get('sha256')) for m in after.get(name, {}).get('methods',[])]]
     changed_methods = sorted(k for k in old_fp.keys() | new_fp.keys() if old_fp.get(k) != new_fp.get(k))
     changed_files = sorted(set(changed_files) | {n.get('evidence',{}).get('file') for n in old_index['nodes']+index['nodes'] if n['id'] in changed_methods and n.get('evidence',{}).get('file')})

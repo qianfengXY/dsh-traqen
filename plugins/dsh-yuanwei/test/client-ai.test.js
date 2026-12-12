@@ -607,6 +607,25 @@ test('T64 a code-only baseline explicitly promises no new feature tree while a f
   assert.match(text(fresh.find(node => node.props['data-yuanwei-analysis-confirmation'])), /调用 所选模型 生成功能树/); assert.equal(modelCalls(fresh).length, 0);
 });
 
+test('T96 unavailable tree notice', async t => {
+  const h = await ready(t, current({ hasFeatureTree: false, featureTreeUnavailable: true, ai: { state: 'failed' },
+    analysis: analysis({ state: 'ready', featureWarning: '已有功能树未通过核对，请重新生成功能树' }) }));
+  assert.match(text(summary(h)), /未通过核对/);
+  assert.match(text(h.find(n => n.props['data-yuanwei-feature-empty'])), /重新生成功能树/);
+  assert.doesNotMatch(h.text, /尚未生成功能树|无法连接按图寻源/);
+  await h.click('重新分析');
+  await h.reply('analysis-preview.json',preview({willCallModel:false,featureMode:'reuse',hasFeatureTree:false,
+    confirmation:{root:'/fixture/a',commit:'a'.repeat(40),featureMode:'reuse',generateFeatures:false}}));
+  assert.match(text(h.find(n=>n.props['data-yuanwei-analysis-confirmation'])),/只做代码解析/);
+  assert.equal(h.find(n=>n.props['data-yuanwei-analysis-confirm']).props.disabled,false);
+  await h.click('取消'); await h.click('重新生成功能树');
+  await h.reply('analysis-preview.json',preview({featureMode:'regenerate',hasFeatureTree:false,
+    confirmation:{...preview().confirmation,featureMode:'regenerate'},generationPlan:{mode:'scale',estimatedCalls:19},incrementalPlan:{estimatedCalls:19}}));
+  assert.match(h.text,/预计模型调用次数: 19/); assert.match(h.text,/按上次代码规模粗估/);
+  assert.equal(h.find(n=>n.props['data-yuanwei-analysis-confirm']).props.disabled,false);
+  assert.equal(modelCalls(h).length, 0);
+});
+
 test('T65 no-tree confirmation defaults checked, names model and allows an explicit zero-model unchecked plan',async t=>{
  const h=await ready(t,current({hasFeatureTree:false,ai:{state:'idle'},analyzedCommit:null}));assert.match(text(summary(h)),/尚未生成功能树/);assert.equal(h.find(n=>n.props['data-yuanwei-generate-features']==='status'),undefined);assert.ok(h.find(n=>n.props['data-yuanwei-feature-empty']));
  await h.click('开始分析');const paid=preview({hasFeatureTree:false,generateFeatures:true,confirmation:{...preview().confirmation,generateFeatures:true}});await h.reply('analysis-preview.json',paid);
@@ -766,7 +785,8 @@ test('T76 mismatched run owner fails visibly without fabricating empty successfu
 test('T76 incremental and full page actions use the existing confirmation before any analyze POST',async t=>{
  const h=await ready(t);await h.click('分析进度');await h.reply('runs.json',runsReply('a',[]));await h.click('更多分析方式');await h.click('增量分析');assert.equal(modelCalls(h).length,0);assert.equal(new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams.has('regenerate'),false);
  await h.reply('analysis-preview.json',reusePreview());await h.key('Escape');await h.click('分析进度');await h.reply('runs.json',runsReply('a',[]));await h.click('更多分析方式');await h.click('全量重新分析');assert.equal(modelCalls(h).length,0);assert.equal(new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams.get('regenerate'),'1');
- await h.reply('analysis-preview.json',regeneratePreview());await h.confirm();assert.equal(modelCalls(h).length,1);assert.equal(resource(modelCalls(h)[0]),'analyze');assert.equal(JSON.parse(modelCalls(h)[0].options.body).confirmation.featureMode,'regenerate');
+ assert.equal(new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams.get('full'),'1');
+  const fullPreview=regeneratePreview();fullPreview.confirmation.forceFull=true;await h.reply('analysis-preview.json',fullPreview);await h.confirm();assert.equal(JSON.parse(modelCalls(h)[0].options.body).confirmation.forceFull,true);assert.equal(modelCalls(h).length,1);assert.equal(resource(modelCalls(h)[0]),'analyze');assert.equal(JSON.parse(modelCalls(h)[0].options.body).confirmation.featureMode,'regenerate');
 });
 test('T78 automatic update is settings-only; fresh progress mount reloads records',async t=>{
  const h=await ready(t);await h.click('分析进度');await h.reply('runs.json',runsReply());assert.equal(h.find(n=>n.props.role==='switch'),undefined);assert.equal(count(h,'preferences.json'),0);await h.click('设置');assert.equal(h.find(n=>n.props['data-analysis-progress-page']),undefined);await h.reply('settings.json',catalog());await h.reply('preferences.json',{autoIncrementalUpdate:false});await h.check('自动增量更新',true);assert.equal(modelCalls(h).length,0);await h.dispose();assert.equal(h.lateUpdates,0);
@@ -777,17 +797,49 @@ test('T78 automatic update is settings-only; fresh progress mount reloads record
 test('T78 split menu deduplicates incremental, closes on outside/Esc and preserves paid confirmation',async t=>{
  const h=await ready(t,current({autoIncrementalUpdate:true}));assert.match(text(summary(h)),/自动增量更新: 开/);assert.equal(text(h.find(n=>n.props.className==='yuanwei-status-auto')),' · 自动增量更新: 开');assert.match(text(h.find(n=>n.type==='style')),/\.yuanwei-status-auto\{flex-shrink:0/);
  const header=h.find(n=>n.type==='header');for(const label of ['分析进度','设置']){const b=h.button(label);assert.equal(text(b),'');assert.equal(b.props.title,label);assert.equal(b.props['aria-label'],label);assert.ok(nodes(b).some(n=>n.type==='svg'));}
- await h.click('更多分析方式');assert.equal(h.nodes.filter(n=>n.props.role==='menuitem').length,2);await h.key('Escape');assert.equal(h.find(n=>n.props.role==='menu'),undefined);
+ await h.click('更多分析方式');assert.equal(h.nodes.filter(n=>n.props.role==='menuitem').length,3);await h.key('Escape');assert.equal(h.find(n=>n.props.role==='menu'),undefined);
  await h.click('更多分析方式');await h.emit('pointerdown',{target:{}});assert.equal(h.find(n=>n.props.role==='menu'),undefined);
  await h.click('更多分析方式');await h.click('增量分析');assert.equal(h.find(n=>n.props.role==='menu'),undefined);assert.equal(modelCalls(h).length,0);await h.reply('analysis-preview.json',reusePreview());assert.equal(h.find(n=>n.props['data-yuanwei-analysis-preview']).props['aria-label'],'确认增量分析');await h.click('取消');
- await h.click('更多分析方式');await h.click('全量重新分析');assert.equal(new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams.get('regenerate'),'1');await h.reply('analysis-preview.json',regeneratePreview());assert.equal(h.find(n=>n.props['data-yuanwei-analysis-preview']).props['aria-label'],'确认全量重新分析');assert.equal(modelCalls(h).length,0);
- const inc=await ready(t,current({desiredCommit:'b'.repeat(40)}));await inc.click('更多分析方式');assert.equal(inc.find(n=>n.props['data-yuanwei-menu-incremental']),undefined);assert.equal(inc.nodes.filter(n=>n.props.role==='menuitem').length,1);assert.ok(inc.find(n=>n.props['data-yuanwei-menu-full']));
+ await h.click('更多分析方式');await h.click('全量重新分析');assert.equal(new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams.get('regenerate'),'1');const fullPreview=regeneratePreview();fullPreview.confirmation.forceFull=true;await h.reply('analysis-preview.json',fullPreview);assert.equal(h.find(n=>n.props['data-yuanwei-analysis-preview']).props['aria-label'],'确认全量重新分析');assert.equal(modelCalls(h).length,0);
+ const inc=await ready(t,current({desiredCommit:'b'.repeat(40)}));await inc.click('更多分析方式');assert.equal(inc.find(n=>n.props['data-yuanwei-menu-incremental']),undefined);assert.equal(inc.nodes.filter(n=>n.props.role==='menuitem').length,2);assert.ok(inc.find(n=>n.props['data-yuanwei-menu-full']));
 });
 test('T78 progress X and Escape never start/cancel work and editable Escape is preserved',async t=>{
  const h=await ready(t,current({analysis:analysis({state:'running',progress:t67Progress('running')})}));await h.click('分析进度');await h.reply('runs.json',runsReply('a',[]));assert.equal(h.button('分析进度').props['aria-pressed'],true);assert.equal(h.button('分析中').props.disabled,true);assert.equal(h.button('更多分析方式').props.disabled,true);
  const root=h.find(n=>n.props['data-analysis-progress-page']),head=nodes(root).find(n=>n.type==='header');assert.equal(nodes(head).filter(n=>n.type==='button').length,1);assert.equal(nodes(head).find(n=>n.type==='button').props['aria-label'],'关闭分析进度');assert.equal(h.find(n=>n.props.role==='switch'),undefined);
  await h.emit('keydown',{key:'Escape',target:{closest:()=>({})},preventDefault(){throw Error('must not consume input Esc')}});assert.ok(h.find(n=>n.props['data-analysis-progress-page']));await h.emit('keydown',{key:'Escape',isComposing:true});assert.ok(h.find(n=>n.props['data-analysis-progress-page']));await h.key('Escape');assert.equal(h.find(n=>n.props['data-analysis-progress-page']),undefined);assert.equal(h.button('分析进度').props['aria-pressed'],false);assert.equal(modelCalls(h).length,0);assert.equal(count(h,'cancel-analysis'),0);
  await h.click('分析进度');await h.click('关闭分析进度');assert.equal(h.find(n=>n.props['data-analysis-progress-page']),undefined);assert.equal(modelCalls(h).length,0);
+});
+test('T88 progress distinguishes verified completed groups from failures and cache reuse',async t=>{
+ const p=t67Progress('ready');p.groups=[{id:'a',status:'cached'},{id:'b',status:'passed'},{id:'c',status:'failed'}];
+ const h=await ready(t,current({analysis:analysis({state:'ready',progress:p})}));await h.click('分析进度');
+ assert.equal(text(h.find(n=>n.props['data-yuanwei-group-summary'])),'已完成 2 / 3 组（复用 1 组）');assert.equal(modelCalls(h).length,0);
+});
+test('T88 resumed-code confirmation does not claim a fresh parse',async t=>{
+ const h=await ready(t,current({hasFeatureTree:false}));await h.click('重新分析');
+ const p=preview({codeReused:true,hasFeatureTree:false});p.confirmation.codeReused=true;p.confirmation.codeReuseBaseline='fixture-fingerprint';
+ await h.reply('analysis-preview.json',p);assert.match(text(h.find(n=>n.props['data-yuanwei-analysis-confirmation'])),/代码图已是最新，本次只生成功能树/);assert.equal(modelCalls(h).length,0);
+ await h.confirm();assert.equal(JSON.parse(modelCalls(h)[0].options.body).confirmation.codeReused,true);
+});
+test('T88 full menu rejects a preview that silently drops forceFull',async t=>{
+ const h=await ready(t);await h.click('更多分析方式');await h.click('全量重新分析');
+ await h.reply('analysis-preview.json',regeneratePreview());assert.equal(h.find(n=>n.props['data-yuanwei-analysis-confirm']).props.disabled,true);assert.equal(modelCalls(h).length,0);
+});
+test('T88 forced code preserves the tree and submits the existing no-model confirmation',async t=>{
+  const h=await ready(t,current({hasFeatureTree:true}));await h.click('更多分析方式');await h.click('强制重算代码（保留功能树）');
+  const query=new URL(h.pending('analysis-preview.json').url,'https://fixture.invalid').searchParams;
+  assert.equal(query.get('full'),'1');assert.equal(query.get('generate'),'0');assert.equal(query.has('regenerate'),false);
+  const p=reusePreview();p.confirmation.forceFull=true;delete p.confirmation.generateFeatures;
+  await h.reply('analysis-preview.json',p);assert.equal(h.find(n=>n.props['data-yuanwei-analysis-preview']).props['aria-label'],'确认强制重算代码');
+  assert.match(text(h.find(n=>n.props['data-yuanwei-analysis-confirmation'])),/强制重新解析全部代码.*保留功能说明.*不调用模型/);
+  assert.equal(h.find(n=>n.props['data-yuanwei-update-choice']),undefined);assert.equal(modelCalls(h).length,0);
+  await h.confirm();assert.deepEqual(JSON.parse(modelCalls(h)[0].options.body),{confirmation:p.confirmation});
+});
+test('T88 forced code refuses model calls, missing forceFull and code-reuse substitutions',async t=>{
+  for(const change of [p=>{delete p.confirmation.forceFull;},p=>{p.willCallModel=true;p.autoFeatureUpdate=true;},p=>{p.codeReused=true;p.confirmation.codeReused=true;},p=>{p.confirmation.generateFeatures=true;}]){
+    const h=await ready(t,current({hasFeatureTree:true}));await h.click('更多分析方式');await h.click('强制重算代码（保留功能树）');
+    const p=reusePreview();p.confirmation.forceFull=true;change(p);await h.reply('analysis-preview.json',p);
+    assert.equal(h.find(n=>n.props['data-yuanwei-analysis-confirm']).props.disabled,true);assert.equal(modelCalls(h).length,0);await h.dispose();
+  }
 });
 test('T78 confirmation names the model exactly once and workspace changes dismiss split menu',async t=>{
  const h=await ready(t,current({hasFeatureTree:false,analyzedCommit:null}));await h.click('开始分析');await h.reply('analysis-preview.json',preview({hasFeatureTree:false,generateFeatures:true}));const dialog=h.find(n=>n.props['data-yuanwei-analysis-preview']);assert.equal((text(dialog).match(/Model A/g)||[]).length,1);assert.match(text(h.find(n=>n.props['data-yuanwei-preview-model'])),/Model A/);await h.click('取消');await h.click('更多分析方式');h.find(n=>n.props.className==='yuanwei-workspace').props.onChange({target:{value:'b'}});await h.flush();assert.equal(h.find(n=>n.props.role==='menu'),undefined);assert.equal(modelCalls(h).length,0);

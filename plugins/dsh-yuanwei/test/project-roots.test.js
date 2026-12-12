@@ -76,7 +76,7 @@ test('T84 feature verification and document inputs cannot read a sibling project
  assert.ok(result.names.every(name=>name.startsWith('backend/')));assert.equal(result.blocked,true);assert.equal(result.own,'Selected project.');
 });
 test('T84 Git tree budgets ignore uncommitted Java files and have a bounded large-project timeout',async()=>{
- assert.equal(analyzerBudget(1).timeoutMs,180000);assert.ok(analyzerBudget(772).timeoutMs>180000);assert.equal(analyzerBudget(100000).timeoutMs,1800000);
+ assert.equal(analyzerBudget(1).timeoutMs,180000);assert.ok(analyzerBudget(772).timeoutMs>180000);assert.equal(analyzerBudget(100000).timeoutMs,3600000);assert.equal(analyzerBudget(7819).timeoutMs,3600000);
  const repo=await fixture(BACKEND),info=await validateRoot(repo);await fs.writeFile(path.join(info.root,'src/main/java/Dirty.java'),'class Dirty {}');
  assert.equal((await committedProjectFiles(info.root,info.head)).names.filter(n=>n.endsWith('.java')).length,1);
 });

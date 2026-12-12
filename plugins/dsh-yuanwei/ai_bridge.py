@@ -18,8 +18,12 @@ from generate_plugin import add_project_paths, load_runtime
 from snapshot import git_environment, repository_options, repository_context
 from stage_events import StageWriteError
 from diagnostics import diagnostic_marker, DiagnosticArgumentParser
+from code_index import read_owned_code_index
+from owned_inputs import read_input_index, index_reference, input_digest
 
 MAX_INDEX = 64 * 1024 * 1024
+# An accepted tree for a multi-million-line project is tens of MiB; 2 MiB silently discarded it.
+MAX_FEATURES = 64 * 1024 * 1024
 MAX_DOCUMENT = 256 * 1024
 MAX_DOCUMENTS = 2 * 1024 * 1024
 PROMPT_VERSION = 'yuanwei-features-v1'
@@ -29,8 +33,20 @@ def encoded(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
 
 
+def _json_chunks(value):
+    # iterencode avoids a whole-document string/bytes copy; a single string
+    # value can still produce a large chunk. Keep UTF-8 strict and LF separate.
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    for chunk in encoder.iterencode(value):
+        yield chunk.encode('utf-8')
+    yield b'\n'
+
+
 def digest(value):
-    return hashlib.sha256(encoded(value)).hexdigest()
+    hasher = hashlib.sha256()
+    for chunk in _json_chunks(value):
+        hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def json_file(path, limit=MAX_INDEX):
@@ -41,12 +57,18 @@ def json_file(path, limit=MAX_INDEX):
     return json.loads(raw.decode('utf-8'))
 
 
+def input_artifact(inputs):
+    """Serialize the original receipt, never its in-memory hydrated graph."""
+    return {k: v for k, v in inputs.items() if not (k == 'index' and inputs.get('indexRef'))}
+
+
 def atomic_json(path, value):
     path = Path(path)
     fd, temporary = tempfile.mkstemp(prefix='.ai-', dir=path.parent)
     try:
         with os.fdopen(fd, 'wb') as stream:
-            stream.write(encoded(value))
+            for chunk in _json_chunks(value):
+                stream.write(chunk)
         os.replace(temporary, path)
     finally:
         if os.path.lexists(temporary):
@@ -260,15 +282,40 @@ def binding_evidence(index):
     return sorted(result, key=lambda item: item['node'])
 
 
+def prepare_receipt(value):
+    """Host summary only; the complete group plan stays in the input artifact.
+
+    In particular, stdout must not grow with group count or entry/key lengths:
+    the Host reads groupPlan from disk and caps bridge stdout at 64 KiB.
+    Keep the existing document metadata and provenance fields unchanged.
+    """
+    documents = value['documents']
+    return {'files': 1 + len(documents), 'documentFiles': sorted(documents),
+            'sourceBytes': sum(len(chunk) for chunk in _json_chunks(value['modelInput'])), 'sourceCommit': value['sourceCommit'],
+            'inputDigest': value['inputDigest'], 'skippedDocuments': value['skippedDocuments']}
+
+
 def prepare(args):
     generate, plugin, index_path, snapshot, out, cache = authorized(args)
     target = plugin._inside(args.input, cache)
     if target.parent != out.parent or target == index_path:
         raise ValueError('invalid input artifact destination')
     from _yuanwei_viewer.plugin_privacy import plugin_index
-    index = plugin_index(json_file(index_path))
+    from owned_inputs import RawIndex
+    raw = RawIndex(index_path, cache)
+    index = plugin_index(raw.index)
     generate.validate_graph(index, plugin_safe=True)
-    source = strict_source()(args.repo, index['source']['commit'])
+    expected_commit = getattr(args, 'expected_commit', None)
+    if not isinstance(expected_commit, str) or not re.fullmatch(r'[0-9a-f]{40}', expected_commit) or index['source']['commit'] != expected_commit:
+        raise ValueError('Host-pinned prepare commit required')
+    source = strict_source()(args.repo, expected_commit)
+    from snapshot import repository_context
+    from fingerprint_bundle import load_bundle
+    git_root, _prefix = repository_context(args.repo)
+    verified_fingerprints, verified_facts = load_bundle(
+        directory=target.parent, index_path=index_path, snapshot=snapshot, cache_root=cache,
+        trusted_repo=args.repo, trusted_git_root=git_root, trusted_commit=expected_commit, raw_index=raw)
+    del raw
     documents, skipped, total = {}, [], 0
     for name, kind in sorted(source.tree.items()):
         if not document_name(name):
@@ -300,17 +347,16 @@ def prepare(args):
                            'index': encode_model_graph(model_graph(index)), 'documents': documents,
                            'bindingEvidence': binding_evidence(index), 'privacy': value['privacy']}
     from feature_groups import plan
-    value['groupPlan'] = plan(value, snapshot, target.parent, cache)
-    from product_incremental import fingerprints
+    value['groupPlan'] = plan(value, snapshot, target.parent, cache,
+                              verified_fingerprints=verified_fingerprints, verified_facts=verified_facts)
     from scope_signatures import model_source_facts
-    fingerprints(index, snapshot, target.parent, cache, java_command())
-    value['sourceAudit'] = model_source_facts(index, snapshot, json.loads((target.parent / 'file-facts.json').read_bytes())['files'])
-    value['inputDigest'] = digest(value)
+    value['sourceAudit'] = model_source_facts(index, snapshot, verified_facts)
+    value['schemaVersion'] = '0.2'
+    value['indexRef'] = index_reference(index_path, cache, expected_commit)
+    del value['index']
+    value['inputDigest'] = input_digest(value)
     atomic_json(target, value)
-    return {'files': 1 + len(documents), 'documentFiles': sorted(documents),
-            'sourceBytes': len(encoded(value['modelInput'])), 'sourceCommit': source.commit,
-            'inputDigest': value['inputDigest'], 'skippedDocuments': skipped,
-            'groupPlan': value['groupPlan']}
+    return prepare_receipt(value)
 
 
 def binding_module():
@@ -332,10 +378,26 @@ def java_command():
     return str(home if home and home.is_file() else local if local.is_file() else 'java')
 
 
-def fingerprints(binding, index, snapshot, directory):
-    """Reuse real JavaParser/docbinding semantics; no regex-normalized impostor."""
-    plugin = Path(__file__).resolve().parent
-    jar = plugin / 'runtime/traqen-java.jar'
+def fingerprints(binding, index, snapshot, directory, *, trusted_repo=None,
+                 trusted_commit=None, cache_root=None, index_path=None):
+    """Consume verified v4 JavaParser method hashes without launching a parser.
+
+    FileFacts uses SourceFingerprints.collect for its method records, so these
+    are the exact docbinding canonical hashes, not enriched method/cache hashes.
+    Full type hashes are not retained by FileFacts. AI bindings are entry/method
+    only; callers must reject direct entity/table bindings rather than invent
+    hashes from schemaSha256, source text, or the enriched fingerprints map.
+    """
+    from fingerprint_bundle import load_bundle
+    from snapshot import repository_context
+    if (trusted_repo is None or cache_root is None or index_path is None or
+            not isinstance(trusted_commit, str) or not re.fullmatch(r'[0-9a-f]{40}', trusted_commit) or
+            index.get('source', {}).get('commit') != trusted_commit):
+        raise ValueError('Host-pinned docbinding bundle identity required')
+    git_root, _prefix = repository_context(trusted_repo)
+    _fingerprints, facts = load_bundle(
+        directory=directory, index_path=index_path, snapshot=snapshot, cache_root=cache_root,
+        trusted_repo=trusted_repo, trusted_git_root=git_root, trusted_commit=trusted_commit)
     # The viewer graph legitimately includes test symbols. Docbinding reads all
     # symbol/table evidence in its input, not just --files-file; pass the matching
     # production subgraph without changing the accepted feature/index artifacts.
@@ -350,15 +412,23 @@ def fingerprints(binding, index, snapshot, directory):
                      'edges': [edge for edge in index['edges']
                                if edge['from'] in node_ids and edge['to'] in node_ids]}
     files = sorted({node['evidence']['file'] for node in nodes if node['kind'] in ('symbol', 'table')})
-    inputs, output = directory / 'docbinding-files.json', directory / 'docbinding-hashes.json'
-    atomic_json(inputs, files)
-    result = subprocess.run([java_command(), '-Dtraqen.workspace=' + str(directory), '-jar', str(jar),
-                             'fingerprints', '--repo-root', str(snapshot), '--files-file', str(inputs),
-                             '--out', str(output)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            timeout=120, env=git_environment())
-    if result.returncode:
-        raise ValueError('document fingerprint failed')
-    canonical = {item['file']: item for item in json_file(output)['files']}
+    canonical = {}
+    for name in files:
+        row = facts.get(name)
+        if not isinstance(row, dict) or row.get('supported') is not True or not isinstance(row.get('methods'), list):
+            raise ValueError('Verified docbinding method facts unavailable')
+        methods = []
+        for method in row['methods']:
+            if (not isinstance(method, dict) or
+                    any(not isinstance(method.get(key), str) or not method[key] for key in ('className', 'methodName')) or
+                    any(type(method.get(key)) is not int or method[key] < 1 for key in ('startLine', 'endLine')) or
+                    method['endLine'] < method['startLine'] or
+                    not isinstance(method.get('parameterTypes'), list) or
+                    any(not isinstance(value, str) for value in method['parameterTypes']) or
+                    not isinstance(method.get('sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', method['sha256'])):
+                raise ValueError('Verified docbinding method facts invalid')
+            methods.append({key: method[key] for key in ('className', 'methodName', 'startLine', 'endLine', 'parameterTypes', 'sha256')})
+        canonical[name] = {'file': name, 'methods': methods, 'types': []}
     return binding.Fingerprints(binding_index, snapshot, canonical=canonical)
 
 
@@ -390,8 +460,16 @@ def document_text(data):
     return '\n'.join(rows) + '\n'
 
 
-def doc_status(data, index, snapshot, directory, *, previous=None, materials=None):
+def doc_status(data, index, snapshot, directory, *, previous=None, materials=None,
+               trusted_repo=None, trusted_commit=None, cache_root=None, index_path=None):
+    # The feature verifier permits only entry/method bindings. Full entity AST
+    # hashes are absent from legacy v4 facts: fail closed, never substitute one.
+    if any(item.get('role') not in ('entry', 'method')
+           for feature in data['features'] for item in feature['bindings']):
+        raise ValueError('Unsupported AI docbinding role')
     binding = binding_module()
+    fp = fingerprints(binding, index, snapshot, directory, trusted_repo=trusted_repo,
+                      trusted_commit=trusted_commit, cache_root=cache_root, index_path=index_path)
     documents = directory / 'ai-documents'
     documents.mkdir(mode=0o700, exist_ok=True)
     text = document_text(data)
@@ -406,7 +484,6 @@ def doc_status(data, index, snapshot, directory, *, previous=None, materials=Non
         # Repository text is reference material, never trusted binding metadata.
         target.write_text(content.replace('traqen:', 'traqen&#58;'), encoding='utf-8')
     sections, diagnostics = binding.parse_documents(documents)
-    fp = fingerprints(binding, index, snapshot, directory)
     lock = previous or {'schemaVersion': binding.VERSION, 'sections': {}}
     if previous is None:
         lock = binding.confirm(index, sections, diagnostics, lock, fp, by='AI structural baseline; semantics unreviewed', all_sections=True)
@@ -760,6 +837,18 @@ def rejected_report(directory, index, status, data):
     return verification_report(status, data, index['source']['commit'])
 
 
+def matches_input_digest(inputs):
+    if not isinstance(inputs, dict):
+        return False
+    artifact = {key: value for key, value in inputs.items()
+                if key != 'inputDigest' and not (key == 'index' and inputs.get('indexRef'))}
+    try:
+        expected = input_digest(artifact) if inputs.get('schemaVersion') == '0.2' else digest(artifact)
+        return inputs.get('inputDigest') == expected
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return False
+
+
 def draft_status(data, index, repo, inputs, directory):
     """Strict new-candidate verification; input mismatch never reaches source IO."""
     from _yuanwei_viewer.feature_verify import verify_generic_features
@@ -767,7 +856,7 @@ def draft_status(data, index, repo, inputs, directory):
     if (not isinstance(inputs, dict) or inputs.get('sourceCommit') != index['source']['commit']
             or inputs.get('index') != index):
         code = 'AI_INPUT_MISMATCH'
-    elif inputs.get('inputDigest') != digest({key: value for key, value in inputs.items() if key != 'inputDigest'}):
+    elif not matches_input_digest(inputs):
         code = 'AI_INPUT_DIGEST'
     if code:
         status = {'errors': ['AI input no longer matches fixed index' if code == 'AI_INPUT_MISMATCH' else 'AI input digest mismatch'],
@@ -797,7 +886,7 @@ def accepted_features(plugin, cache, directory, index, repo, *, include_director
     pointer_path = plugin._inside(cache / 'ai-last-good.json', cache)
     if not pointer_path.exists():
         return None
-    pointer = json_file(pointer_path, 65536)
+    pointer = json_file(pointer_path, 2 * 1024 * 1024)
     # Rebinding a workspace must not borrow a different root's AI tree.
     if pointer.get('root') != repo:
         return None
@@ -810,15 +899,16 @@ def accepted_features(plugin, cache, directory, index, repo, *, include_director
     previous = plugin._inside(cache / pointer['buildId'], cache)
     if previous == directory:
         raise ValueError('accepted feature baseline is immutable; use a new staging build')
-    data = json_file(plugin._inside(previous / 'ai-features.json', cache), 2 * 1024 * 1024)
+    data = json_file(plugin._inside(previous / 'ai-features.json', cache), MAX_FEATURES)
     inputs = json_file(plugin._inside(previous / 'ai-input.json', cache))
+    inputs['index'] = read_input_index(inputs, directory=previous, cache_root=cache, source_commit=pointer['sourceCommit'])
     lock = json_file(plugin._inside(previous / 'ai-doc-lock.json', cache))
     original = json_file(plugin._inside(previous / 'ai-feature-status.json', cache))
     if (pointer.get('sourceCommit') != data['source']['indexCommit']
             or inputs['sourceCommit'] != pointer['sourceCommit']
             or inputs['index']['source']['commit'] != pointer['sourceCommit']
             or original['source']['indexCommit'] != pointer['sourceCommit']
-            or inputs.get('inputDigest') != digest({key: value for key, value in inputs.items() if key != 'inputDigest'})
+            or not matches_input_digest(inputs)
             or original['summary']['pending'] or original['errors']):
         raise ValueError('accepted feature provenance mismatch')
     return (data, inputs, lock, original, previous) if include_directory else (data, inputs, lock, original)
@@ -844,12 +934,15 @@ def render(args):
     from _yuanwei_viewer.provenance import build_provenance
     input_path = plugin._inside(args.input, cache)
     features_path = plugin._inside(args.features, cache)
-    raw_index = json_file(index_path)
+    raw_index = read_owned_code_index(index_path, cache)
     index = plugin_index(raw_index)
     data = None
     try:
         inputs = json_file(input_path)
-        data = json_file(features_path, 2 * 1024 * 1024)
+        if input_path.parent != index_path.parent:
+            raise ValueError('Fixed input directory mismatch')
+        inputs['index'] = read_input_index(inputs, directory=index_path.parent, cache_root=cache, source_commit=getattr(args, 'expected_commit', None))
+        data = json_file(features_path, MAX_FEATURES)
     except (OSError, ValueError, UnicodeError):
         status = {'errors': ['Malformed or missing draft JSON/input artifact'], 'features': [],
                   'summary': {'total': 0, 'verified': 0, 'pending': 0}}
@@ -872,7 +965,9 @@ def render(args):
         return rejection
     # Local presentation is separate from the unchanged AI verification input.
     payload = add_project_paths(plugin.make_plugin_payload(raw_index, snapshot), args.repo, cache)
-    docs, titles, text = doc_status(data, index, snapshot, out.parent, materials=inputs['documents'])
+    docs, titles, text = doc_status(data, index, snapshot, out.parent, materials=inputs['documents'],
+                                   trusted_repo=args.repo, trusted_commit=args.expected_commit,
+                                   cache_root=cache, index_path=index_path)
     payload['featureData'], payload['featureStatus'] = data, status
     payload['featureMaterials'] = dict(inputs['documents'])
     payload['docStatus'] = docs
@@ -888,7 +983,7 @@ def render(args):
             'documents': docs['summary'], 'htmlBytes': out.stat().st_size}
 
 
-def refresh_saved(index_path, snapshot, out, cache):
+def refresh_saved(index_path, snapshot, out, cache, *, trusted_repo=None, trusted_commit=None):
     """No model call or reconfirmation: compare an accepted baseline to new code.
 
     A new source commit never silently inherits a verified AI feature status.
@@ -911,7 +1006,7 @@ def refresh_saved(index_path, snapshot, out, cache):
     from _yuanwei_viewer.plugin_privacy import plugin_index
     from _yuanwei_viewer.workbench import derive_workbench
     from _yuanwei_viewer.provenance import build_provenance
-    raw_index = json_file(index_path)
+    raw_index = read_owned_code_index(index_path, cache)
     index = plugin_index(raw_index)
     if current_source.get('commit') != index['source']['commit']:
         return None
@@ -922,7 +1017,9 @@ def refresh_saved(index_path, snapshot, out, cache):
     payload = add_project_paths(plugin.make_plugin_payload(raw_index, snapshot), current_source['root'], cache)
     same = inputs['sourceCommit'] == index['source']['commit']
     status = reused_status(data, inputs, original_status, index, current_source['root'])
-    docs, titles, text = doc_status(data, index, snapshot, out.parent, previous=lock, materials=inputs['documents'])
+    docs, titles, text = doc_status(data, index, snapshot, out.parent, previous=lock, materials=inputs['documents'],
+                                   trusted_repo=trusted_repo, trusted_commit=trusted_commit,
+                                   cache_root=cache, index_path=index_path)
     payload.update(featureData=data, featureStatus=status, featureMaterials=inputs['documents'],
                    docStatus=docs, sourceVersions={},
                    ai={**data.get('generation', {}), 'stale': not same, 'currentCommit': index['source']['commit']})
@@ -935,16 +1032,82 @@ def refresh_saved(index_path, snapshot, out, cache):
     return {'stale': not same, 'documents': docs['summary']}
 
 
+LEGACY_HTML_BUDGET = 64 * 1024 * 1024
+
+
 def write_html(plugin, index, snapshot, out, cache, html):
-    fd, temporary = tempfile.mkstemp(prefix='.ai-view-', suffix='.html', dir=out.parent)
+    """Publish bounded legacy HTML, then retire an owned packed receipt.
+
+    This is NOT a two-file transaction. Use only serialized, unpublished build
+    output: a reader in the replace/unlink interval rejects the mismatched proof.
+    All failures before HTML replacement preserve the old HTML and receipt.
+    A post-replace failure retains the receipt and the Host stays fail-closed.
+    """
+    from atomic_io import replace_atomic
+    from code_index import _owned, _recheck, _stamp, _path, _directory_stamp
+
+    plugin.authorized_paths(index, snapshot, out, cache)
+    out, cache = _path(out), _path(cache)
+    receipt = out.parent / 'view-artifact.json'
+    if (not out.is_relative_to(cache) or out == cache or
+            receipt.parent != out.parent or not receipt.is_relative_to(cache)):
+        raise ValueError('Legacy HTML path rejected')
+    previous = _owned(out, cache) if os.path.lexists(out) else None
+    proof = _owned(receipt, cache) if os.path.lexists(receipt) else None
+    parent_identity = _directory_stamp(out.parent.lstat())
+    fd, name = tempfile.mkstemp(prefix='.ai-view-', suffix='.html', dir=out.parent)
+    temporary = Path(name)
+    identity = os.fstat(fd)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            stream.write(html)
+        total = 0
+        with os.fdopen(fd, 'wb') as stream:
+            for start in range(0, len(html), 16384):
+                chunk = html[start:start + 16384].encode('utf-8')
+                total += len(chunk)
+                if total > LEGACY_HTML_BUDGET:
+                    raise ValueError('Legacy HTML size budget exceeded')
+                stream.write(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _, written, chain = _owned(temporary, cache)
+        if ((written.st_dev, written.st_ino) != (identity.st_dev, identity.st_ino) or
+                written.st_size != total):
+            raise ValueError('Legacy HTML temporary changed')
         plugin.authorized_paths(index, snapshot, out, cache)
-        os.replace(temporary, out)
+        _recheck(chain)
+        if _directory_stamp(out.parent.lstat()) != parent_identity:
+            raise ValueError('Legacy HTML parent changed')
+        if previous is not None:
+            _recheck(previous[2])
+        elif os.path.lexists(out):
+            raise ValueError('Legacy HTML destination changed')
+        if proof is not None:
+            _recheck(proof[2])
+        elif os.path.lexists(receipt):
+            raise ValueError('Legacy HTML receipt appeared')
+        replace_atomic(temporary, out)
+        published = _owned(out, cache)[1]
+        if (published.st_dev, published.st_ino, published.st_size) != (written.st_dev, written.st_ino, total):
+            raise ValueError('Legacy HTML publication changed')
+        if proof is not None:
+            # Fixed absolute owned sibling only; never remove an alias, symlink,
+            # hard link, or a replacement receipt created by another writer.
+            _recheck(proof[2])
+            target, current, current_chain = _owned(receipt, cache)
+            if target != proof[0] or _stamp(current) != _stamp(proof[1]):
+                raise ValueError('Legacy HTML receipt changed')
+            _recheck(current_chain)
+            target.unlink()
+        elif os.path.lexists(receipt):
+            raise ValueError('Legacy HTML receipt appeared')
     finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
+        try:
+            current = temporary.lstat()
+            if (_directory_stamp(out.parent.lstat()) == parent_identity and
+                    (current.st_dev, current.st_ino) == (identity.st_dev, identity.st_ino)):
+                temporary.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def main(argv=None):
@@ -953,6 +1116,8 @@ def main(argv=None):
     for flag in ('index', 'snapshot', 'out', 'cache-root', 'input', 'repo'):
         parser.add_argument('--' + flag, required=True)
     parser.add_argument('--features')
+    parser.add_argument('--expected-commit')
+    parser.add_argument('--previous-commit')
     phase = 'AI_PREPARE'
     try:
         args = parser.parse_args(argv)

@@ -6,6 +6,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceEngine, git, ANALYSIS_PROFILE } from '../core.js';
+import { makeFetchHandler } from '../index.js';
+import { AIFeatureService } from '../ai-features.js';
+import { stageGraphPointer, stageGraphPointerSync, publishedAnalysis } from '../published-pointer.js';
 
 const selection = { provider: 'fixture', model: 'fixture-model', reasoningEffort: 'high' };
 // Paid-failure/CAS fixtures explicitly request regeneration after a code baseline.
@@ -41,6 +44,91 @@ async function fixture(t, overrides = {}) {
   t.after(async () => { for (const release of releases) release(); engine.dispose(); await state.task; assert.equal(await fs.realpath(directory), directory); assert.equal(path.dirname(directory), base); await fs.rm(directory, { recursive: true, force: true }); });
   return { engine, state, workspace, events, root, cacheRoot, commit, seed, unchanged, settle, advance: ms => { tick += ms; }, gate: () => { const gate = deferred(); releases.push(gate.resolve); return gate; } };
 }
+
+test('T95 bounded publications at 200 and 5000 groups', async t => {
+  const h = await fixture(t), { cache, desiredCommit: commit } = h.state;
+  await h.seed(true);
+  const graphFile = path.join(cache, 'last-good.json'), aiFile = path.join(cache, 'ai-last-good.json');
+  const sizes = [];
+  for (const n of [200, 5000]) {
+    const groups = Array.from({length:n}, (_, i) => ({id:`group-${i}`, status:'passed', cacheKey:`key-${i}`}));
+    const usageCalls = groups.map(g => ({state:'complete', group:g.id, usage:{totalTokens:10}}));
+    const entries = groups.map(g => `http:GET /${g.id}`), usage = {totalTokens:n*10};
+    const grouped = {total:n, completed:n, groups, usageCalls, byId:Object.fromEntries(groups.map(g => [g.id,g]))};
+    const generation = {...selection, generatedAt:new Date(1000).toISOString(), runId:'run', usage, usageCalls,
+      grouped, groupProgress:grouped, updatedFeatureIds:entries, pendingFeatureIds:entries};
+    const ai = {version:1, root:h.root, sourceCommit:commit, buildId:h.state.buildId, generation};
+    const analysis = {state:'ready', runId:'run', usage, usageCalls, progress:{groups, scale:{javaFiles:n}},
+      groupProgress:grouped, issues:entries, pendingFeatures:entries, unassignedEntries:entries, unassignedEntryCount:n};
+    const pointer = await stageGraphPointer(cache, {root:h.root, analyzedCommit:commit, buildId:ai.buildId, ai, analysis});
+    const temp = path.join(cache, 'last-good.test.tmp');
+    await fs.writeFile(temp, JSON.stringify(pointer));
+    h.engine.publish(h.state, temp, ai, () => {}, await fs.readFile(graphFile), await fs.readFile(aiFile));
+    const bytes = await Promise.all([graphFile, aiFile].map(file => fs.readFile(file)));
+    sizes.push(bytes.map(b => b.length));
+    for (const b of bytes) {
+      assert.ok(b.length < 32 * 1024);
+      assert.doesNotMatch(b.toString(), /usageCalls|grouped|unassignedEntries|group-199/);
+    }
+    const [graph, accepted] = bytes.map(b => JSON.parse(b));
+    assert.deepEqual(graph.ai, accepted);
+    assert.equal(graph.analysis.unassignedEntryCount, n);
+    assert.equal(accepted.generation.callCount, n);
+    assert.equal(accepted.generation.completedGroups, n);
+    assert.deepEqual((await new AIFeatureService({cacheRoot:h.cacheRoot}).status(h.state)).usage, usage);
+    assert.deepEqual((await publishedAnalysis(cache, graph)).unassignedEntries, entries);
+  }
+  t.diagnostic(`graph/ai bytes: ${JSON.stringify(sizes)}`);
+  for (const i of [0,1]) assert.ok(Math.abs(sizes[0][i] - sizes[1][i]) <= 1024);
+});
+
+test('T95 build snapshot restores status, retry and history without journal', async t => {
+  const h = await fixture(t), { cache, desiredCommit:commit } = h.state;
+  await h.seed(true);
+  const file = path.join(cache, 'last-good.json'), saved = JSON.parse(await fs.readFile(file));
+  const groups = [{id:'done', status:'passed', cacheKey:'keep'}, {id:'bad', status:'failed'}];
+  const analysis = {state:'failed', runId:'run', startedAt:1, finishedAt:2, featureMode:'generate', codePublished:true,
+    runRecordContext:{commit,kind:'full',before:{}}, usageCalls:[{state:'failed',usage:{totalTokens:7}}],
+    unassignedEntryCount:1, unassignedEntries:['GET /one'], issues:[{code:'pending'}], pendingFeatures:[{id:'a'}],
+    progress:{commit,runId:'run',groups,groupMode:'grouped',scale:{javaFiles:20},percent:55}};
+  const pointer = await stageGraphPointer(cache, {...saved,analysis});
+  await fs.writeFile(file, JSON.stringify(pointer));
+  const cancelled = stageGraphPointerSync(cache, {...pointer, analysis:{...analysis,state:'cancelled'}});
+  assert.notEqual(cancelled.analysisDetail.name, pointer.analysisDetail.name);
+  assert.equal((await publishedAnalysis(cache,cancelled)).state, 'cancelled');
+  const state = await h.engine.prepare(h.workspace), status = h.engine.status(state);
+  for (const key of ['issues','pendingFeatures','unassignedEntries','usageCalls']) assert.deepEqual(status.analysis[key], analysis[key]);
+  assert.deepEqual(status.analysis.progress.groups, groups);
+  assert.equal(status.analysis.state, 'failed');
+  const retry = await h.engine.featurePlan(state, 'retry');
+  assert.deepEqual(retry.retryGroupIds, ['bad']); assert.deepEqual(retry.retryCacheKeys, ['keep']);
+  const run = h.engine.getRuns(state).runs[0];
+  assert.equal(run.model.failedTokens, 7); assert.equal(run.after.unassignedEntries, 1);
+  await fs.writeFile(path.join(cache, saved.buildId, pointer.analysisDetail.name), JSON.stringify({...analysis, groups:[]}));
+  assert.deepEqual(await publishedAnalysis(cache, pointer), pointer.analysis);
+});
+
+test('T95 legacy 87KB and 225KB inline pointers retain tree and status', async t => {
+  const h = await fixture(t), {cache} = h.state;
+  await h.seed(true);
+  const graphFile = path.join(cache,'last-good.json'), aiFile = path.join(cache,'ai-last-good.json');
+  const generation = {...selection, generatedAt:new Date(1).toISOString(), usage:{totalTokens:9},
+    grouped:{groups:Array.from({length:1000}, (_,i) => ({id:`g${i}`}))}, usageCalls:[{state:'complete'}]};
+  const ai = {...JSON.parse(await fs.readFile(aiFile)),generation};
+  const analysis = {state:'ready',runId:'legacy',unassignedEntries:['GET /legacy'],progress:generation.grouped};
+  const graph = {...JSON.parse(await fs.readFile(graphFile)),analysis,ai};
+  for (const [file, value, size] of [[aiFile,ai,87587],[graphFile,graph,225217]]) {
+    const json = JSON.stringify(value);
+    await fs.writeFile(file, json.padEnd(size - Buffer.byteLength(json) + json.length));
+    assert.equal((await fs.stat(file)).size, size);
+  }
+  const state = await h.engine.prepare(h.workspace);
+  assert.deepEqual(h.engine.status(state).analysis.unassignedEntries, analysis.unassignedEntries);
+  assert.equal((await new AIFeatureService({cacheRoot:h.cacheRoot}).status(state)).usage.totalTokens,9);
+  const plan = await h.engine.featurePlan(state);
+  assert.equal(plan.hasFeatureTree,true); assert.equal(plan.featureMode,'reuse');
+  assert.equal((await fs.stat(aiFile)).size,87587); assert.equal((await fs.stat(graphFile)).size,225217);
+});
 
 test('T87 code-only publication records its actual unassigned count without a feature tree',async t=>{
  const h=await fixture(t);h.engine.verify=async()=>({ok:true,unassignedEntries:['http:GET /one'],unassignedEntryCount:1});h.engine.ai.draft=async()=>{throw Error('must not call model');};h.engine.start(h.state);await h.settle();assert.equal(h.state.analysis.unassignedEntryCount,1);assert.equal(h.engine.getRuns(h.state).runs[0].after.unassignedEntries,1);assert.equal(h.engine.getRuns(h.state).runs[0].before.unassignedEntries,null);
@@ -332,6 +420,9 @@ test('T67 verified partial HTML survives cancellation and restores from persiste
 });
 test('T67 failed-only confirmation binds the prior run and reuses code while passing only failed group IDs',async t=>{
  const h=await fixture(t);await h.seed(true);h.state.analysis={runId:'previous',state:'ready',projectWarnings:[{code:'XML_SQL_NOT_PARSED',count:1,message:'SYNTHETIC_NOT_ALLOWED'}],progress:{runId:'previous',commit:h.state.desiredCommit,groupMode:'grouped',scale:{javaFiles:1},groups:[{id:'good',status:'passed'},{id:'failed',status:'failed'}]}};
+ const identity={analyzerVersion:'fixture-retry',jarSha256:'a'.repeat(64)};h.engine.analyzerIdentity=async()=>identity;h.state.analyzerVersion=identity.analyzerVersion;
+ const {assets}=await import('./code-assets-fixture.js');await assets(path.join(h.state.cache,h.state.buildId),h.root,h.state.desiredCommit,identity);
+ const pointer=path.join(h.state.cache,'last-good.json'),saved=JSON.parse(await fs.readFile(pointer,'utf8'));await fs.writeFile(pointer,JSON.stringify({...saved,analyzerVersion:identity.analyzerVersion,analyzerIdentity:identity}));
  let actual;h.engine.ai.draft=async(state,result,_selection,options)=>{actual=options.onlyGroupIds;return{version:1,root:h.root,buildId:result.buildId,sourceCommit:state.desiredCommit};};
  const preview=await h.engine.preview(h.state,()=>selection,'retry');assert.equal(preview.retryFailed,true);assert.equal(preview.confirmation.retryOfRunId,'previous');await h.engine.analyze(h.state,()=>selection,preview.confirmation);await h.settle();assert.deepEqual(actual,['failed']);assert.equal(h.events.filter(v=>v==='parse').length,0);assert.equal(h.state.analysis.computation.path,'reused-verified-code');
  assert.equal(h.state.analysis.projectWarnings[0].code,'XML_SQL_NOT_PARSED');assert.doesNotMatch(JSON.stringify(h.state.analysis.projectWarnings),/SYNTHETIC_NOT_ALLOWED/);
@@ -400,4 +491,30 @@ test('T70b preview separates own scope from descendants and never fabricates new
  h.engine.ai.estimatePlan=async()=>({mode:'grouped-update',pendingFeatures:1,ownPending:1,estimatedCalls:1});const p=await h.engine.preview(h.state,selection);assert.equal(p.incrementalPlan.ownPendingFeatures,1);assert.equal(p.incrementalPlan.descendantPendingFeatures,2);assert.equal(p.incrementalPlan.estimatedCalls,1);assert.equal(p.incrementalPlan.pendingFeatures,1);assert.deepEqual(h.events,[]);
  const code=await h.engine.preview(h.state,()=>{throw Error('zero calls must not resolve model');},false,false);assert.equal(code.incrementalPlan.ownPendingFeatures,1);assert.equal(code.incrementalPlan.descendantPendingFeatures,2);assert.equal(code.incrementalPlan.estimatedCalls,0);
  await h.commit();const unknown=await h.engine.preview(h.state,selection);assert.equal(unknown.incrementalPlan.ownPendingFeatures,null);assert.equal(unknown.incrementalPlan.descendantPendingFeatures,null);assert.equal(unknown.incrementalPlan.estimatedCalls,null);assert.deepEqual(h.events,[]);
+});
+
+for (const legacy of [true,false]) test(`T96b preview without reuse: ${legacy?'0.1 >1 MiB':'projection rejected'}`, async t => {
+  const h = await fixture(t), before = await h.seed(true), { state, engine } = h;
+  state.publishedScale = {httpEndpoints:18,scheduledJobs:0};
+  state.pendingProjection = {key:'stale'};
+  if (legacy) await fs.writeFile(path.join(state.cache,state.buildId,'ai-input.json'), JSON.stringify({
+    schemaVersion:'0.1',sourceCommit:state.analyzedCommit,index:{padding:'x'.repeat(1024*1024)} }));
+  const ai = engine.ai = new AIFeatureService({cacheRoot:h.cacheRoot});
+  let projections=0;
+  ai.refreshProjection = async () => { projections++; throw Error('Legacy input rejected'); };
+  const fetch = makeFetchHandler({workspaceRegistry:{get:()=>h.workspace}},engine,undefined,{ai,models:{effective:()=>selection}});
+  for (const regenerate of [false,true]) {
+    const response = await fetch(new Request('http://localhost/api/yuanwei?workspace=fixture&file=analysis-preview.json'+(regenerate?'&regenerate=1':'')));
+    const plan = await response.json();
+    assert.equal(response.status,200,JSON.stringify(plan));
+    assert.equal(plan.hasFeatureTree,false); assert.equal(plan.willCallModel,regenerate);
+    assert.equal(plan.featureMode,regenerate?'regenerate':'reuse');
+    assert.equal(plan.incrementalPlan.estimatedCalls,regenerate?19:0);
+    assert.equal(plan.confirmation.existingTree,undefined); assert.equal(plan.confirmation.projectionKey,undefined);
+    const fresh = await engine.featurePlan(state,regenerate,plan.confirmation.generateFeatures,{refresh:true});
+    assert.equal(fresh.featureMode,plan.featureMode); assert.equal(fresh.existingTree,undefined);
+  }
+  assert.equal(projections,legacy?0:4);
+  await assert.rejects(engine.preview(state,selection,'update'),/请先完成增量分析/);
+  assert.deepEqual(h.events,[]); await h.unchanged(before);
 });

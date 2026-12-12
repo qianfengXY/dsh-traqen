@@ -370,8 +370,11 @@ def _view(graph, center, implementation_graph, functions, coverage_model):
     if omitted_ids:
         missing.append('默认上限150个节点，省略' + '、'.join(
             kind + ' ' + str(count) + '个' for kind, count in omitted_types.items()))
-    result = {'ids': ids, 'edgeIndexes': [i for i, edge in enumerate(edges)
-                                        if edge['from'] in shown and edge['to'] in shown],
+    # derive_routes rebuilds complete outgoing indexes; sort their original
+    # ordinals to retain global edge order, including self-loops/parallel facts.
+    result = {'ids': ids, 'edgeIndexes': sorted(
+                  i for nid in shown for i in graph['outgoing'][nid]
+                  if edges[i]['to'] in shown),
               'up': up, 'down': down, 'stats': stats, 'coverage': coverage, 'missing': missing,
               'omitted': len(omitted_ids), 'omittedIds': omitted_ids, 'omittedTypes': omitted_types,
               'candidateCount': len(candidates), 'collapsedTestIds': sorted(tests),

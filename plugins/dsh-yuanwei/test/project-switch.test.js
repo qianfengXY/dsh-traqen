@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +52,7 @@ function hookSource(packageDirectory, controlDirectory) {
   // The hook never reads frame locals, source/configuration contents, or error
   // text. It only coordinates an existing stage call and observes numeric OS
   // errors during that one call. It does not replace os.replace or fake errors.
-  return `import json, os, sys, time
+  return `import json, os, runpy, sys, time
 from pathlib import Path
 
 _PACKAGE = Path(${JSON.stringify(packageDirectory)}).resolve()
@@ -106,8 +109,33 @@ def _install():
             sys.settrace(previous)
     stage_events.stage = controlled_stage
 
+if len(sys.argv) < 2 or _canonical(sys.argv[1]) != _canonical(_PACKAGE / 'analysis_bridge.py'):
+    raise SystemExit('Owned canonical bridge required')
+sys.argv = sys.argv[1:]
 _install()
+runpy.run_path(str(_PACKAGE / 'analysis_bridge.py'), run_name='__main__')
 `;
+}
+
+function ownedBridgeSpawn(spawn, canonicalBridge, wrapper) {
+  return (command, args, options) => {
+    if (!/^(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?$/i.test(path.basename(command)) || !Array.isArray(args)) return spawn(command, args, options);
+    let index = 0;
+    while (index < args.length) {
+      if (['-3', '-B', '-E', '-s', '-S', '-I', '-u'].includes(args[index])) { index++; continue; }
+      if (args[index] === '-X' && args[index + 1] === 'utf8') { index += 2; continue; }
+      break;
+    }
+    // Only the first script argument, never a later argument, basename, -c, or -m.
+    if (typeof args[index] !== 'string' || args[index].startsWith('-') || path.resolve(args[index]) !== canonicalBridge) return spawn(command, args, options);
+    for (const file of [canonicalBridge, wrapper]) {
+      const info = fsSync.lstatSync(file);
+      assert.equal(fsSync.realpathSync(file), file); assert.ok(info.isFile() && !info.isSymbolicLink()); assert.equal(info.nlink, 1);
+      if (typeof process.getuid === 'function') assert.equal(info.uid, process.getuid());
+    }
+    assert.ok(!Object.keys(options.env ?? {}).some(key => key.toUpperCase() === 'PYTHONPATH'), 'production environment scrub remains intact');
+    return spawn(command, [...args.slice(0, index), wrapper, canonicalBridge, ...args.slice(index + 1)], options);
+  };
 }
 
 async function syntheticRepo(directory, className) {
@@ -142,12 +170,29 @@ async function removeOwnedFixture(directory, base) {
   await fs.rm(directory, { recursive: true, force: true });
 }
 
+test('owned bridge spawn interception targets only the canonical first Python script argument', async t => {
+  const base = await fs.realpath(os.tmpdir()), directory = await fs.mkdtemp(path.join(base, 'yuanwei-owned-project-switch-'));
+  t.after(() => removeOwnedFixture(directory, base));
+  const canonical = await fs.realpath(path.join(PACKAGE, 'analysis_bridge.py')), wrapper = path.join(directory, 'wrapper.py');
+  await fs.writeFile(wrapper, '# inert fixture; never executed\n', { mode: 0o600 });
+  const calls = [], spawn = ownedBridgeSpawn((...args) => { calls.push(args); return 'not-a-child'; }, canonical, wrapper), options = { env: {} };
+  const args = ['-3', '-X', 'utf8', '-B', canonical, 'render', '--mode', 'code'];
+  assert.equal(spawn('python3', args, options), 'not-a-child');
+  assert.deepEqual(calls.at(-1), ['python3', ['-3', '-X', 'utf8', '-B', wrapper, canonical, 'render', '--mode', 'code'], options]);
+  const foreign = path.join(directory, 'analysis_bridge.py');
+  for (const candidate of [[foreign, canonical], ['-c', canonical], ['-m', 'analysis_bridge'], ['-X', 'other', canonical]]) {
+    spawn('python3', candidate, options); assert.equal(calls.at(-1)[1], candidate, 'unowned invocation is not rewritten');
+  }
+  spawn('node', [canonical], options); assert.deepEqual(calls.at(-1), ['node', [canonical], options]);
+  assert.throws(() => spawn('python3', [canonical], { env: { PYTHONPATH: '/must-not-reenable' } }), /scrub remains intact/);
+});
+
 test('owned A→B→A→B→A code-only engine switch survives an actual held stage reader without retrying the analysis', { timeout: 120000 }, async t => {
   const base = await fs.realpath(os.tmpdir());
   const directory = await fs.mkdtemp(path.join(base, 'yuanwei-owned-project-switch-'));
   const control = path.join(directory, 'control'), hooks = path.join(directory, 'hooks');
   const cacheRoot = path.join(directory, 'cache'), states = [], nativeConflicts = [];
-  const hadPythonPath = Object.hasOwn(process.env, 'PYTHONPATH'), previousPythonPath = process.env.PYTHONPATH;
+  let spawnHook;
   let engine, modelSelections = 0, modelOperations = 0, builds = 0, renders = 0, heldReaders = 0;
   const abort = () => engine?.dispose();
   t.signal.addEventListener('abort', abort, { once: true });
@@ -155,8 +200,10 @@ test('owned A→B→A→B→A code-only engine switch survives an actual held st
     await fs.mkdir(control); await fs.mkdir(hooks);
     assert.equal(await fs.realpath(control), control);
     const packageDirectory = await fs.realpath(PACKAGE);
-    await fs.writeFile(path.join(hooks, 'sitecustomize.py'), hookSource(packageDirectory, control));
-    process.env.PYTHONPATH = hooks;
+    const wrapper = path.join(hooks, 'owned-stage-wrapper.py');
+    await fs.writeFile(wrapper, hookSource(packageDirectory, control), { mode: 0o600 });
+    spawnHook = t.mock.method(childProcess, 'spawn', ownedBridgeSpawn(childProcess.spawn, path.join(packageDirectory, 'analysis_bridge.py'), wrapper));
+    syncBuiltinESMExports();
 
     // A same-basename script outside the canonical package must not activate
     // the hook, even when it calls the real stage function and an arm exists.
@@ -274,8 +321,7 @@ test('owned A→B→A→B→A code-only engine switch survives an actual held st
   } finally {
     engine?.dispose();
     await Promise.allSettled(states.map(state => state.task));
-    if (hadPythonPath) process.env.PYTHONPATH = previousPythonPath;
-    else delete process.env.PYTHONPATH;
+    spawnHook?.mock.restore(); syncBuiltinESMExports();
     t.signal.removeEventListener('abort', abort);
     await removeOwnedFixture(directory, base);
   }

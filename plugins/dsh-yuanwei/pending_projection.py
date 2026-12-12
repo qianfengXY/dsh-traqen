@@ -8,17 +8,29 @@ import ai_bridge as ai
 
 def main():
     p = argparse.ArgumentParser()
-    for name in ('index', 'snapshot', 'out', 'cache-root', 'repo', 'version'):
+    for name in ('index', 'snapshot', 'out', 'cache-root', 'repo', 'version', 'expected-commit', 'previous-commit'):
         p.add_argument('--' + name, required=True)
     a = p.parse_args()
     _, plugin, index_file, snapshot, out, cache = ai.authorized(a)
     from _yuanwei_viewer.plugin_privacy import plugin_index
     from _yuanwei_viewer.feature_projection import feature_entry_assignment
-    index = plugin_index(ai.json_file(index_file))
+    index = plugin_index(ai.read_owned_code_index(index_file, cache))
+    from feature_reuse import BUNDLE_ERROR
+    try:
+        import re
+        if any(not re.fullmatch(r'[0-9a-f]{40}', commit) for commit in (a.expected_commit, a.previous_commit)):
+            raise ValueError(BUNDLE_ERROR)
+        source = ai.strict_source()(a.repo, a.expected_commit)
+        if source.commit != a.expected_commit or index['source']['commit'] != source.commit:
+            raise ValueError(BUNDLE_ERROR)
+    except Exception:
+        raise ValueError(BUNDLE_ERROR) from None
     baseline = ai.accepted_features(plugin, cache, out.parent, index, a.repo, include_directory=True)
     if baseline is None:
         raise ValueError('No accepted tree for projection')
     data, inputs, lock, original, previous = baseline
+    if inputs.get('sourceCommit') != a.previous_commit or data.get('source', {}).get('indexCommit') != a.previous_commit:
+        raise ValueError(BUNDLE_ERROR)
     if inputs['sourceCommit'] == index['source']['commit']:
         # Same-source current analysis: no legacy pending list can authorize work.
         projected = data
@@ -27,7 +39,9 @@ def main():
                   'sourceChanged': False, 'features': [], 'unassignedEntries': []}
     else:
         from feature_reuse import project
-        projected, status, impact = project(data, inputs, original, index, snapshot, out.parent, cache, previous)
+        projected, status, impact = project(data, inputs, original, index, snapshot, out.parent, cache, previous,
+                                            trusted_repo=a.repo, trusted_commit=source.commit,
+                                            trusted_previous_commit=a.previous_commit)
     # Preserve already-verified partial prose; only recompute its remaining marks.
     latest_file = plugin._inside(index_file.parent / 'published-projection.json', cache)
     if latest_file.exists():
@@ -36,6 +50,10 @@ def main():
         updated = set(generation.get('updatedFeatureIds', []))
         if updated and generation.get('sourceCommit') == index['source']['commit']:
             latest_inputs = ai.json_file(plugin._inside(out.parent / 'published-input.json', cache))
+            # A copied reference is valid only for the exact same raw index bytes.
+            # Never retarget/re-sign a baseline receipt to a different commit.
+            latest_inputs['index'] = ai.read_input_index(latest_inputs, directory=index_file.parent,
+                                                        cache_root=cache, source_commit=a.expected_commit)
             checked, rejection = ai.draft_status(latest, index, a.repo, latest_inputs, out.parent)
             if rejection is not None or checked.get('errors'):
                 raise ValueError('Partial published prose must verify before projection reuse')

@@ -8,6 +8,7 @@ import argparse
 import errno
 import json
 import subprocess
+from code_index import CodeIndexLimitError
 
 
 class DiagnosticArgumentParser(argparse.ArgumentParser):
@@ -22,7 +23,7 @@ PHASES = frozenset(('CODE_VERIFY', 'CODE_RENDER', 'AI_PREPARE', 'AI_RENDER',
 CODES = frozenset(('CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING',
                    'STORAGE_FULL', 'INPUT_INVALID', 'ENCODING_FAILED',
                    'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED', 'IO_FAILED',
-                   'INTERNAL_FAILURE'))
+                   'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE'))
 
 _WINERROR_CODES = {5: 'CACHE_ACCESS_DENIED', 32: 'CACHE_SHARING_BUSY',
                    33: 'CACHE_SHARING_BUSY', 2: 'ARTIFACT_MISSING',
@@ -47,6 +48,8 @@ def _number(error, attribute):
 
 
 def _code(error):
+    if isinstance(error, CodeIndexLimitError):
+        return 'CODE_INDEX_TOO_LARGE'
     if isinstance(error, subprocess.TimeoutExpired):
         return 'SUBPROCESS_TIMEOUT'
     if isinstance(error, subprocess.CalledProcessError):

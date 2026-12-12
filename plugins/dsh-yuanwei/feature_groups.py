@@ -36,18 +36,18 @@ def clean_line(line):
     return line.strip()[:180]
 
 
-def plan(inputs, snapshot, directory, cache, *, force=False):
+def plan(inputs, snapshot, directory, cache, *, force=False, verified_fingerprints=None, verified_facts=None):
     import ai_bridge as ai
-    request_bytes = len(encoded(inputs['modelInput']))
-    original_bytes = len(ai.encoded(inputs))
+    if not isinstance(verified_fingerprints, dict) or not isinstance(verified_facts, dict):
+        raise ValueError('Verified fingerprint bundle required')
+    request_bytes = sum(len(chunk) for chunk in ai._json_chunks(inputs['modelInput']))
+    original_bytes = sum(len(chunk) for chunk in ai._json_chunks(inputs))
     if not force and request_bytes <= SINGLE_BYTES and original_bytes <= 8 * 1024 * 1024:
         return {'mode': 'single', 'inputBytes': request_bytes, 'groupCount': 1, 'estimatedCalls': 1,
                 'estimatedInputTokens': (request_bytes + 2) // 3, 'groups': []}
-    from product_incremental import fingerprints
     graph = inputs['index']
-    fp = fingerprints(graph, snapshot, directory, cache, ai.java_command())
-    facts_file = directory / 'file-facts.json'
-    file_facts = json.loads(facts_file.read_bytes()).get('files', {}) if facts_file.is_file() else {}
+    fp = verified_fingerprints
+    file_facts = verified_facts
     nodes = {n['id']: n for n in graph['nodes']}
     anchors = {a['node']: a['evidence'] for a in ai.binding_evidence(graph)}
     edges = graph['edges']
@@ -163,7 +163,10 @@ def validate_group(response, group, inputs, repo):
     for i, f in enumerate(response['features']):
         if not isinstance(f, dict) or set(f) - {'id', 'parent', 'order', 'title', 'summary', 'bindings', 'statements'}:
             return {'ok': False, 'issues': ['Invalid group feature fields']}
-        if not isinstance(f.get('bindings'), list) or any(b.get('node') not in group['entryIds'] or b.get('role') != 'entry' for b in f['bindings']):
+        if not isinstance(f.get('bindings'), list) or any(
+                not isinstance(b, dict) or not isinstance(b.get('node'), str)
+                or b['node'] not in group['entryIds'] or b.get('role') != 'entry'
+                for b in f['bindings']):
             return {'ok': False, 'issues': ['Only this group entry bindings are allowed']}
         feature = {k: f.get(k) for k in ('title', 'summary', 'bindings', 'statements')}
         feature.update(id='f_' + digest([group['id'], i, sorted(b['node'] for b in f['bindings'])])[:8], order=i)
@@ -199,6 +202,8 @@ def compose(results, aggregation, inputs):
                 valid = False; break
             for module in domain['modules']:
                 if not isinstance(module, dict) or not isinstance(module.get('features'), list) or not module['features'] or not isinstance(module.get('title'), str) or not module['title'].strip():
+                    valid = False; break
+                if any(not isinstance(fid, str) for fid in module['features']):
                     valid = False; break
                 assigned += module['features']
     valid = valid and len(assigned) == len(by_id) and len(set(assigned)) == len(assigned) and set(assigned) == set(by_id)

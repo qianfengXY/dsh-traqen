@@ -1,6 +1,7 @@
 package io.traqen.javaindex;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -8,10 +9,88 @@ import java.util.*;
 public final class Main {
     private Main() { }
     public static void main(String[] args) {
-        try { run(args); }
+        int code = exitCode(args, System.err);
+        if (code != 0) System.exit(code);
+    }
+
+    static int exitCode(String[] args, java.io.PrintStream error) {
+        try { run(args); return 0; }
         catch (IOException | IllegalArgumentException e) {
-            System.err.println("traqen-java: " + e.getMessage());
-            System.exit(2);
+            printSafeFailure(e, error);
+            return 2;
+        }
+    }
+
+    // Fixed strings only: never print messages, causes, filenames or line numbers.
+    // Keep in sync with java-diagnostics.js and java_failure.py.
+    private static final Set<String> DIAGNOSTIC_FRAMES = Set.of(
+            "java.util.Arrays.copyOf",
+            "java.util.Arrays.copyOfRange",
+            "java.util.HashMap.resize",
+            "java.util.HashMap.newNode",
+            "java.util.HashMap.putVal",
+            "io.traqen.javaindex.Main.run",
+            "io.traqen.javaindex.Main.runInternal",
+            "io.traqen.javaindex.Main.validateOutput",
+            "io.traqen.javaindex.Main.writeAtomically",
+            "io.traqen.javaindex.Main.git",
+            "io.traqen.javaindex.Main$StagedOutput.write",
+            "io.traqen.javaindex.Main$StagedOutput.replace",
+            "io.traqen.javaindex.CallChainAnalyzer.analyze",
+            "io.traqen.javaindex.CallChainAnalyzer.run",
+            "io.traqen.javaindex.CallChainAnalyzer.indexType",
+            "io.traqen.javaindex.CallChainAnalyzer.drainMethods",
+            "io.traqen.javaindex.CallChainAnalyzer.visit",
+            "io.traqen.javaindex.CallChainAnalyzer.resolveCall",
+            "io.traqen.javaindex.CallChainAnalyzer.analyzeCall",
+            "io.traqen.javaindex.CallChainAnalyzer.implementations",
+            "io.traqen.javaindex.CallChainAnalyzer.dataOperations",
+            "io.traqen.javaindex.CallChainAnalyzer.classifyNoise",
+            "io.traqen.javaindex.ConfigLinkage.enrich",
+            "io.traqen.javaindex.ConfigLinkage.run",
+            "io.traqen.javaindex.ConfigLinkage.declarations",
+            "io.traqen.javaindex.ConfigLinkage.expand",
+            "io.traqen.javaindex.ConfigLinkage.fieldRead",
+            "io.traqen.javaindex.ConfigLinkage.environment",
+            "io.traqen.javaindex.ConfigLinkage.getter",
+            "io.traqen.javaindex.IndexDocument.object",
+            "io.traqen.javaindex.IndexDocument.bytes",
+            "io.traqen.javaindex.IndexDocument.write",
+            "io.traqen.javaindex.IndexDocument.document",
+            "io.traqen.javaindex.SourceAstCache.pin",
+            "io.traqen.javaindex.SourceAstCache.solver",
+            "io.traqen.javaindex.SourceAstCache.bounded",
+            "io.traqen.javaindex.SourceAstCache$ParsedFilesCache.pin",
+            "io.traqen.javaindex.SourceAstCache$ParsedFilesCache.sameSnapshot",
+            "io.traqen.javaindex.SourceAstCache$ParsedFilesCache.put",
+            "io.traqen.javaindex.SourceAstCache$ParsedFilesCache.get",
+            "java.lang.AbstractStringBuilder.ensureCapacityInternal",
+            "java.lang.AbstractStringBuilder.append",
+            "java.lang.StringBuilder.append",
+            "java.lang.ClassLoader.defineClass1",
+            "java.lang.ClassLoader.defineClass",
+            "java.security.SecureClassLoader.defineClass",
+            "jdk.internal.loader.BuiltinClassLoader.defineClass",
+            "jdk.internal.loader.BuiltinClassLoader.loadClassOrNull",
+            "io.traqen.javaindex.Main.main",
+            "com.github.javaparser.JavaParser.parse",
+            "com.github.javaparser.StaticJavaParser.parse",
+            "com.github.javaparser.GeneratedJavaParser.CompilationUnit",
+            "com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver.<init>",
+            "com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver.tryToSolveType",
+            "com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade.solveMethodAsUsage");
+
+    static void printSafeFailure(Exception failure, java.io.PrintStream output) {
+        output.println(failure instanceof IOException ? "java.io.IOException" : "java.lang.IllegalArgumentException");
+        StackTraceElement[] frames = failure.getStackTrace();
+        for (int i = 0; i < Math.min(frames.length, 16); i++) {
+            String symbol = frames[i].getClassName() + "." + frames[i].getMethodName();
+            for (String allowed : DIAGNOSTIC_FRAMES) {
+                if (allowed.equals(symbol)) {
+                    output.println("\tat " + allowed + "(Unknown Source)");
+                    return; // The first allowlisted frame, not necessarily frame zero.
+                }
+            }
         }
     }
 
@@ -167,27 +246,36 @@ public final class Main {
         long httpStart = PhaseTimings.now();
         Map<String,Object> document = JavaHttpAnalyzer.analyze(repo, roots, remote, commit, rules);
         PhaseTimings.add("http_scan_parse_routes_ms", httpStart);
-        byte[] metrics = null, proofs = null;
-        if (!sources.isEmpty()) {
-            CallChainAnalyzer.AnalysisResult result = CallChainAnalyzer.analyze(repo, sources, jars, document, rules, tests, configs,
-                    allMethods, noConfigValues, frameworkInference);
-            document = result.document();
-            proofs = IndexDocument.bytes(IndexDocument.object("proofs", result.classificationProofs()));
-            var m = result.metrics();
-            metrics = IndexDocument.bytes(IndexDocument.object("totalCalls", m.totalCalls(), "resolvedCalls", m.resolvedCalls(),
-                    "lombokAccessorCalls", m.lombokAccessorCalls(), "unresolvedCalls", m.unresolvedCalls()));
+        try (StagedOutput proofOutput = proofFile == null ? null : new StagedOutput(proofFile)) {
+            Map<String, Object> metrics = null;
+            if (!sources.isEmpty()) {
+                CallChainAnalyzer.AnalysisResult result = CallChainAnalyzer.analyze(repo, sources, jars, document, rules, tests, configs,
+                        allMethods, noConfigValues, frameworkInference);
+                document = result.document();
+                // Preserve eager proof serialization failures before enrichment/index output,
+                // but retain only a temporary file, never a complete JSON string or byte array.
+                if (proofOutput != null) {
+                    ProgressEvents.stage("proof-serialization", "running");
+                    proofOutput.write(IndexDocument.object("proofs", result.classificationProofs()));
+                    ProgressEvents.stage("proof-serialization", "done");
+                }
+                var m = result.metrics();
+                metrics = IndexDocument.object("totalCalls", m.totalCalls(), "resolvedCalls", m.resolvedCalls(),
+                        "lombokAccessorCalls", m.lombokAccessorCalls(), "unresolvedCalls", m.unresolvedCalls());
+            }
+            XmlMapperDiagnostics.enrich(document, metadata);
+            long serializationStart = PhaseTimings.now();
+            ProgressEvents.stage("serialization", "running");
+            writeAtomically(output, document);
+            if (metricsFile != null) writeAtomically(metricsFile, metrics);
+            if (proofOutput != null) proofOutput.replace();
+            ProgressEvents.stage("serialization", "done");
+            PhaseTimings.add("serialization_ms", serializationStart);
+            PhaseTimings.add("analyzer_total_ms", totalStart);
+            if (timingFile != null) writeAtomically(timingFile, PhaseTimings.finish());
+            AnalysisReuse.finish();
+            ProgressEvents.finish(document);
         }
-        XmlMapperDiagnostics.enrich(document, metadata);
-        long serializationStart = PhaseTimings.now();
-        byte[] bytes = IndexDocument.bytes(document);
-        writeAtomically(output, bytes);
-        if (metricsFile != null) writeAtomically(metricsFile, metrics);
-        if (proofFile != null) writeAtomically(proofFile, proofs);
-        PhaseTimings.add("serialization_ms", serializationStart);
-        PhaseTimings.add("analyzer_total_ms", totalStart);
-        if (timingFile != null) writeAtomically(timingFile, IndexDocument.bytes(PhaseTimings.finish()));
-        AnalysisReuse.finish();
-        ProgressEvents.finish(document);
         } finally { ProgressEvents.reset(); }
     }
 
@@ -214,14 +302,56 @@ public final class Main {
     }
 
     static void writeAtomically(Path output, byte[] bytes) throws IOException {
-        Files.createDirectories(output.getParent());
-        // Replace the directory entry, not the existing inode (which could be a hard link to source).
-        Path temporary = Files.createTempFile(output.getParent(), ".traqen-", ".json");
-        try {
-            Files.write(temporary, bytes);
+        writeAtomically(output, stream -> stream.write(bytes));
+    }
+
+    static void writeAtomically(Path output, Map<String, Object> document) throws IOException {
+        writeAtomically(output, stream -> IndexDocument.write(document, stream));
+    }
+
+    @FunctionalInterface
+    interface OutputWriter { void write(OutputStream output) throws IOException; }
+
+    static void writeAtomically(Path output, OutputWriter writer) throws IOException {
+        try (StagedOutput staged = new StagedOutput(output)) {
+            staged.write(writer);
+            staged.replace();
+        }
+    }
+
+    /** One scoped temporary output: serialization and replacement can be ordered separately. */
+    static final class StagedOutput implements AutoCloseable {
+        private final Path output;
+        private Path temporary;
+        private boolean ready;
+
+        StagedOutput(Path output) { this.output = output; }
+
+        void write(Map<String, Object> document) throws IOException {
+            write(stream -> IndexDocument.write(document, stream));
+        }
+
+        void write(OutputWriter writer) throws IOException {
+            if (temporary != null) throw new IllegalStateException("Output already staged");
+            Files.createDirectories(output.getParent());
+            temporary = Files.createTempFile(output.getParent(), ".traqen-", ".json");
+            try (OutputStream stream = Files.newOutputStream(temporary)) {
+                writer.write(stream);
+            }
+            ready = true;
+        }
+
+        void replace() throws IOException {
+            if (!ready) throw new IllegalStateException("Output has not been successfully staged");
+            // Replace the directory entry, not the existing inode (which could be a hard link to source).
             try { AtomicOutput.replace(temporary, output); }
             catch (AtomicMoveNotSupportedException e) { Files.move(temporary, output, StandardCopyOption.REPLACE_EXISTING); }
-        } finally { Files.deleteIfExists(temporary); }
+            ready = false;
+        }
+
+        @Override public void close() throws IOException {
+            if (temporary != null) Files.deleteIfExists(temporary);
+        }
     }
 
     private static String git(Path repo, String... command) throws IOException {

@@ -1,11 +1,18 @@
 import {samePath} from './platform.js';
+import { isAnalysisDetail, publishedAnalysis, slimPointer, stageGraphPointer, stageGraphPointerSync } from './published-pointer.js';
+import {readFeaturePresence} from './feature-presence.js';
+import {retireCodeCheckpoint} from './code-checkpoint.js';
+import {renameRetry,renameRetrySync,MachineLock,pointerBuildIds} from './resilience.js';
+import {claimBuild,pruneBuilds,isBuildLeaseName} from './build-retention.js';
 import {RunJournal,makeRunRecord,runCounts,captureTopology} from './run-history.js';
 import {scopedAnalysis} from './pending-projection.js';
 import {preferenceValue,viewerPreferences} from './view-preferences.js';
 import {summarizeFailureCalls} from './failure-audit.js';
 import {ensurePrivateDirectory} from './private-cache.js';
 import {cleanProjectWarnings} from './project-boundaries.js';
-import { watch, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import {currentAnalyzerIdentity, validateCodeAssets, createCodeAssetsBudget, codeAssetsBudgetReason} from './code-assets.js';
+import { watch, readFileSync, writeFileSync, renameSync, unlinkSync, createReadStream, constants as fsConstants } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import {normalizePreference,publicPreference} from './preferences.js';
@@ -14,6 +21,8 @@ import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { SafeError, git, validateRoot, workspaceKey, parseGraph, verifyGraph, renderGraph, ANALYSIS_PROFILE, ANALYSIS_LIMITS, VERSION } from './core.js';
 
+// TRAQEN_CACHE_ROOT (absolute) moves all analysis results off the home/system disk.
+export const defaultCacheRoot = (env = process.env) => typeof env.TRAQEN_CACHE_ROOT === 'string' && path.isAbsolute(env.TRAQEN_CACHE_ROOT) ? path.resolve(env.TRAQEN_CACHE_ROOT) : path.join(os.homedir(), '.yuanwei', 'dsh');
 const SHA = /^[a-f0-9]{40}$/;
 const BUILD = /^build-[a-zA-Z0-9-]+$/;
 const exists = async target => { try { await fs.access(target); return true; } catch { return false; } };
@@ -22,7 +31,7 @@ const safeError = error => error instanceof SafeError ? error.message : '分析�
 
 /** No attachment/read starts work. Only an admitted manual job or a new opted-in HEAD does. */
 export class WorkspaceEngine {
-  constructor({ cacheRoot = path.join(os.homedir(), '.yuanwei', 'dsh'), build, verify, render, now = () => Date.now() } = {}) {
+  constructor({ cacheRoot = defaultCacheRoot(), build, verify, render, now = () => Date.now() } = {}) {
     this.cacheRoot = cacheRoot; this.build = build ?? parseGraph;
     this.verify = verify ?? (build ? async () => ({}) : verifyGraph);
     this.render = render ?? (build ? async (_args, result) => result : renderGraph);
@@ -56,7 +65,7 @@ export class WorkspaceEngine {
     const chain = `${field === 'bindings' ? 'binding' : field === 'preferences' ? 'preference' : 'opened'}Write`;
     this[chain] = this[chain].catch(() => {}).then(async () => {
       this.assertOpen(); const next = { ...this[field], ...patch }, target = path.join(this.cacheRoot, filename), temp = `${target}.${randomUUID()}.tmp`;
-      await fs.writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 }); this.assertOpen(); await fs.rename(temp, target); this[field] = next;
+      await fs.writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 }); this.assertOpen(); await renameRetry(temp, target); this[field] = next;
     }); return this[chain];
   }
   saveBindings(patch = {}) { return this.persist('bindings', 'bindings.json', patch); }
@@ -113,6 +122,7 @@ export class WorkspaceEngine {
       const candidate = path.join(cache, previous.buildId ?? '', 'view.html');
       if (BUILD.test(previous.buildId) && previous.root === info.root && SHA.test(previous.analyzedCommit) && await exists(candidate)) {
         for (const key of ['buildId', 'analyzedCommit', 'analyzerVersion', 'analysisProfile', 'nodes', 'edges', 'finishedAt', 'durationMs']) state[key] = previous[key];
+        previous.analysis = await publishedAnalysis(cache, previous);
         state.publishedScale = previous.analysis?.progress?.scale ?? previous.analysis?.publishedScale ?? null;
         state.graphPath = candidate; state.state = previous.analyzedCommit === info.head && previous.analysisProfile === ANALYSIS_PROFILE ? 'current' : 'stale';
         const savedAnalysis = previous.analysis ?? {}, interrupted = savedAnalysis.state === 'running';
@@ -131,7 +141,7 @@ export class WorkspaceEngine {
   activate(state) {
     this.assertOpen(); this.states.set(state.workspaceId, state); if (!state.root) return state;
     for (const dir of new Set([state.gitdir, state.common])) {
-      try { state.watches.push(watch(dir, { recursive: true }, (_event, name) => { if (!name || /(^|\/)(HEAD|refs|packed-refs)(\/|$)/.test(String(name))) void this.reconcile(state); })); } catch { /* polling is authoritative */ }
+      try { state.watches.push(watch(dir, { recursive: true }, (_event, name) => { if (!name || /(^|[\\/])(HEAD|refs|packed-refs)([\\/]|$)/.test(String(name))) void this.reconcile(state); })); } catch { /* polling is authoritative */ }
     }
     return state;
   }
@@ -145,8 +155,9 @@ export class WorkspaceEngine {
         if (saved.root === state.root && saved.buildId === state.buildId && saved.analysis?.runId === state.analysis.runId) {
           const analysis = { ...state.analysis, state: 'cancelled', error: null, percent: null, elapsedMs: this.now() - state.analysis.startedAt,
             finishedAt: this.now(), featureWarning: '功能阶段已中断；已发布源码图与原功能树保持不变' };
-          temp = path.join(state.cache, `last-good.${randomUUID()}.close.tmp`); writeFileSync(temp, JSON.stringify({ ...saved, analysis }), { mode: 0o600 });
-          if (this.states.get(state.workspaceId) === state && readFileSync(pointer).equals(before)) { renameSync(temp, pointer); temp = null; state.analysis = analysis; }
+          const updated = stageGraphPointerSync(state.cache, { ...saved, analysis });
+          temp = path.join(state.cache, `last-good.${randomUUID()}.close.tmp`); writeFileSync(temp, JSON.stringify(updated), { mode: 0o600 });
+          if (this.states.get(state.workspaceId) === state && readFileSync(pointer).equals(before)) { renameRetrySync(temp, pointer); temp = null; state.analysis = analysis; }
         }
       } catch { /* Teardown diagnostics are best-effort and never replace another run's pointer. */ }
       finally { if (temp) { try { unlinkSync(temp); } catch {} } }
@@ -188,22 +199,28 @@ export class WorkspaceEngine {
       } while (state.checkAgain && this.live(state));
     })().finally(() => { state.checking = false; }); return state.checkPromise;
   }
-  async featurePlan(state, regenerate = false, generateFeatures) {
-    const scope=scopedAnalysis(state);
-    let existingTree, accepted;
+  async featurePlan(state, regenerate = false, generateFeatures, {advisory=false,refresh=false}={}) {
+    let existingTree, accepted, unavailable=false;
     try {
-      const target = path.join(state.cache, 'ai-last-good.json');
-      if (!samePath(await fs.realpath(target),target)) throw Error('linked pointer');
-      const raw = await fs.readFile(target); if (raw.length > 65536) throw Error('large pointer');
-      const pointer = JSON.parse(raw);
-      if (pointer.version !== 1 || pointer.root !== state.root || !SHA.test(pointer.sourceCommit ?? '') || !BUILD.test(pointer.buildId ?? '')) throw Error('invalid pointer');
-      const file = path.join(state.cache, pointer.buildId, 'ai-features.json');
-      if (!samePath(await fs.realpath(file),file)) throw Error('linked features');
-      const stat = await fs.stat(file); if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error('invalid features');
-      const featureBytes = await fs.readFile(file), data = JSON.parse(featureBytes);
-      if (data.source?.indexCommit !== pointer.sourceCommit || !Array.isArray(data.features) || !data.features.length) throw Error('invalid features');
-      accepted = pointer; existingTree = `${pointer.buildId}:${createHash('sha256').update(raw).update(featureBytes).digest('hex')}`;
+      // Only status opts into identity-cached presence. Preview/analyze retain a
+      // fresh complete byte check; large JSON parsing/hash stays off the Host.
+      accepted=await readFeaturePresence({cache:state.cache,root:state.root,
+        advisory:advisory===true&&regenerate===false&&generateFeatures===undefined});
+      unavailable=accepted===null;
     } catch { /* Absent/corrupt/other-root pointers never authorize reuse. */ }
+    if (accepted && refresh && this.ai?.refreshProjection) {
+      try {
+        await this.ai.refreshProjection(state);
+        // Projection may be slow. Don't bind a changed tree to the earlier check.
+        const latest=await readFeaturePresence({cache:state.cache,root:state.root,advisory:false});
+        unavailable=latest?.digest!==accepted.digest;
+      } catch { unavailable=true; }
+      if (unavailable) accepted=null;
+    }
+    if (accepted) existingTree=`${accepted.buildId}:${accepted.digest}`;
+    // Never turn an unavailable baseline into an implicit paid generation.
+    if(unavailable && !regenerate) generateFeatures=false;
+    const scope=unavailable?{}:scopedAnalysis(state);
     const retryFailed=regenerate==='retry',previousProgress=state.analysis?.progress;
     const unfinished=previousProgress?.groups?.filter(g=>!['passed','cached'].includes(g.status))??[];
     if(retryFailed&&(previousProgress?.commit!==state.desiredCommit||state.analyzedCommit!==state.desiredCommit||state.running||!unfinished.length))throw new SafeError('提交或失败组已变化；不会自动扩大付费重试范围');
@@ -212,32 +229,59 @@ export class WorkspaceEngine {
     if (update) existingTree += ':' + state.buildId;
     const incrementalAnalysis=!!state.analyzedCommit&&state.analyzedCommit!==state.desiredCommit;
     const canUpdateAffected=!!existingTree&&(incrementalAnalysis||(scope.featurePendingCount??0)>0||(scope.newEntryCount??0)>0||scope.sourceChanged===true);
+    // A partially published full tree is not a completed generation. Ordinary
+    // reanalysis resumes the normal grouped/cache path, never the update path.
+    // Explicit opt-out and failed-only retry retain their separate contracts.
+    const resumeFull = !regenerate && generateFeatures !== false && !state.running &&
+      ['cancelled', 'failed'].includes(state.analysis?.state) && ['generate', 'regenerate'].includes(state.analysis?.featureMode) &&
+      state.analyzedCommit === state.desiredCommit && previousProgress?.commit === state.desiredCommit &&
+      previousProgress?.groupMode === 'grouped' && unfinished.length > 0;
     const choice = !regenerate && typeof generateFeatures === 'boolean' && (canUpdateAffected || !existingTree&&!incrementalAnalysis) ? generateFeatures : undefined;
-    const featureMode = update ? 'update' : regenerate ? 'regenerate' : choice === true && !existingTree ? 'generate' : choice === false ? 'reuse' : accepted || state.analyzedCommit ? 'reuse' : 'generate';
+    const featureMode = update ? 'update' : regenerate ? 'regenerate' : resumeFull ? 'generate' : choice === true && !existingTree ? 'generate' : choice === false ? 'reuse' : accepted || state.analyzedCommit ? 'reuse' : 'generate';
     const preferences = this.getPreferences(state);
     const autoFeatureUpdate=featureMode==='reuse'&&canUpdateAffected&&generateFeatures!==false;
-    return { featureMode,...(retryFailed?{retryFailed:true,retryOfRunId:previousProgress.runId,retryGroupIds:unfinished.map(g=>g.id),retryScale:previousProgress.scale,retryCacheKeys:(previousProgress.groups??[]).filter(g=>['passed','cached'].includes(g.status)&&g.cacheKey).map(g=>g.cacheKey)}:{}), hasFeatureTree: !!existingTree, ...(choice === undefined ? {} : { generateFeatures: choice }), willCallModel: featureMode !== 'reuse'||autoFeatureUpdate, incrementalAnalysis,
+    return { ...(unavailable?{treeUnavailable:true}:{}), featureMode,...(retryFailed?{retryFailed:true,retryOfRunId:previousProgress.runId,retryGroupIds:unfinished.map(g=>g.id),retryScale:previousProgress.scale,retryCacheKeys:(previousProgress.groups??[]).filter(g=>['passed','cached'].includes(g.status)&&g.cacheKey).map(g=>g.cacheKey)}:{}), hasFeatureTree: !!existingTree, ...(choice === undefined ? {} : { generateFeatures: choice }), willCallModel: featureMode !== 'reuse'||autoFeatureUpdate, incrementalAnalysis,
       experimentalEngine: preferences.experimentalEngine, autoFeatureUpdate,
       ...(existingTree ? { existingTree } : featureMode === 'reuse' && state.analyzedCommit && state.buildId ? { codeBaseline: `${state.buildId}:${state.analyzedCommit}` } : {}) };
   }
-  async preview(state, selection, regenerate = false, generateFeatures = true) {
+  async analyzerIdentity(limits) {
+    // Owned, bounded metadata and streaming bytes; never start an analyzer.
+    try { return await currentAnalyzerIdentity(limits); } catch (error) { if (codeAssetsBudgetReason(error)) throw error; return null; }
+  }
+  async codePlan(state, forceFull = false) {
+    if (forceFull || state.analyzedCommit !== state.desiredCommit || state.analysisProfile !== ANALYSIS_PROFILE || !BUILD.test(state.buildId ?? '') || !state.graphPath) return { codeReused: false };
+    try {
+      const limits = createCodeAssetsBudget(), identity = await this.analyzerIdentity(limits);
+      // A saved analyzerIdentity is not an integrity receipt: always validate
+      // the complete owned v4 bundle against current trusted source/tool identity.
+      const { raw, saved } = await validateCodeAssets({ state, identity, analysisProfile: ANALYSIS_PROFILE }, limits);
+      return { codeReused: true, codeReuseBaseline: createHash('sha256').update(raw).digest('hex'), analyzerIdentity: identity,
+        reusedCode: { buildId: saved.buildId, analyzerVersion: saved.analyzerVersion, analysisProfile: saved.analysisProfile, nodes: saved.nodes, edges: saved.edges, projectWarnings: cleanProjectWarnings(saved.analysis?.projectWarnings) },
+        reuseScale: saved.analysis?.progress?.scale ?? state.publishedScale };
+    } catch (error) {
+      const reason = codeAssetsBudgetReason(error);
+      return { codeReused: false, ...(reason ? { codeReuseMiss: `budget-${reason}` } : {}) };
+    }
+  }
+  async preview(state, selection, regenerate = false, generateFeatures = true, forceFull = false) {
+    if (typeof forceFull !== 'boolean' || forceFull && regenerate === 'retry') throw new SafeError('全量分析不能与失败组重试组合');
     if (!this.live(state) || !state.root) throw new SafeError('请先选择 Java 工程文件夹');
     await this.reconcile(state, { auto: false });
-    await this.ai?.refreshProjection?.(state);
-    const plan = await this.featurePlan(state, regenerate, generateFeatures), commit = state.desiredCommit;
+    const plan = { ...await this.featurePlan(state, regenerate, generateFeatures, {refresh:true}), ...await this.codePlan(state, forceFull), forceFull }, commit = state.desiredCommit;
+    if (plan.retryFailed && !plan.codeReused) throw new SafeError('代码图分析器身份已变化或无法确认；请先完成全量重新分析，再重试失败组');
     const chosen = plan.willCallModel ? await (typeof selection === 'function' ? selection() : selection) : null;
     if (plan.willCallModel && !chosen) throw new SafeError('模型目录暂不可用');
-    const generationPlan = plan.willCallModel && typeof this.ai?.estimatePlan === 'function' && (!plan.autoFeatureUpdate||!plan.incrementalAnalysis) ? await this.ai.estimatePlan(state, chosen,plan.autoFeatureUpdate?'update':plan.featureMode) : null;
+    const generationPlan = plan.willCallModel && typeof this.ai?.estimatePlan === 'function' && (!plan.autoFeatureUpdate||!plan.incrementalAnalysis) ? await this.ai.estimatePlan(state, chosen,plan.autoFeatureUpdate?'update':plan.featureMode, {scaleOnly:plan.treeUnavailable && !plan.codeReused}) : null;
     if(generationPlan?.blocked)throw new SafeError(generationPlan.estimateNote);
     let changedJavaFiles=null;if(state.analyzedCommit){try{changedJavaFiles=(await git(state.root,'diff','--name-only','-z',state.analyzedCommit,commit,'--','*.java')).split('\0').filter(Boolean).length;}catch{}}
-    const scope=scopedAnalysis(state),counts=scope.featureSummary??{},current=state.analyzedCommit===commit;
+    const scope=plan.treeUnavailable?{}:scopedAnalysis(state),counts=scope.featureSummary??{},current=state.analyzedCommit===commit;
     const ownPending=current?(generationPlan?.ownPending??counts.ownPending??(scope.featurePendingCount===0?0:null)):null;
     const descendantPending=current?(counts.descendantPending??(scope.featurePendingCount===0?0:null)):null;
     const incrementalPlan=state.analyzedCommit?{changedJavaFiles,pendingFeatures:ownPending,ownPendingFeatures:ownPending,descendantPendingFeatures:descendantPending,newEntries:current?(generationPlan?.newEntries??scope.newEntryCount??0):null,parentReviews:generationPlan?.parentReviews??null,estimatedCalls:!plan.willCallModel?0:generationPlan?.estimatedCalls??(ownPending===0&&plan.hasFeatureTree&&!(scope.newEntryCount>0)&&!scope.sourceChanged?0:null)}:null;
-    const confirmation = { root: state.root, commit, featureMode: plan.featureMode,...(plan.retryFailed?{retryFailed:true,retryOfRunId:plan.retryOfRunId}:{}), ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), ...(state.pendingProjection?{projectionKey:state.pendingProjection.key}:{}), ...(plan.existingTree ? { existingTree: plan.existingTree } : {}), ...(plan.codeBaseline ? { codeBaseline: plan.codeBaseline } : {}),
+    const confirmation = { root: state.root, commit, ...(forceFull ? { forceFull: true } : {}), codeReused: plan.codeReused, ...(plan.codeReused ? { codeReuseBaseline: plan.codeReuseBaseline } : {}), featureMode: plan.featureMode,...(plan.retryFailed?{retryFailed:true,retryOfRunId:plan.retryOfRunId}:{}), ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), ...(plan.existingTree&&state.pendingProjection?{projectionKey:state.pendingProjection.key}:{}), ...(plan.existingTree ? { existingTree: plan.existingTree } : {}), ...(plan.codeBaseline ? { codeBaseline: plan.codeBaseline } : {}),
       ...(plan.experimentalEngine ? { experimentalEngine: true } : {}), ...(plan.autoFeatureUpdate ? { autoFeatureUpdate: true } : {}),
       ...(chosen ? { provider: chosen.provider, model: chosen.model, ...(chosen.reasoningEffort ? { reasoning: chosen.reasoningEffort } : {}) } : {}) };
-    return {incrementalPlan,knownScale:state.analysis?.progress?.scale??null,...(plan.retryFailed?{retryFailed:true}:{}), root: state.root, commit, shortCommit: commit.slice(0, 8), modelName: chosen?.model ?? null, willCallModel: plan.willCallModel, hasFeatureTree: plan.hasFeatureTree, ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), featureMode: plan.featureMode, incrementalAnalysis: plan.incrementalAnalysis, autoFeatureUpdate: plan.autoFeatureUpdate, computationPath: plan.experimentalEngine ? 'experimental-shadow' : 'full', generationPlan, confirmation };
+    return {codeReused:plan.codeReused,...(plan.codeReuseMiss?{codeReuseMiss:plan.codeReuseMiss}:{}),forceFull,reuseNote:plan.codeReused?(plan.willCallModel?'代码图已是最新，本次只生成功能树':'代码图已是最新，本次仅核对已有功能树，不调用模型'):null,incrementalPlan,knownScale:state.analysis?.progress?.scale??null,...(plan.retryFailed?{retryFailed:true}:{}), root: state.root, commit, shortCommit: commit.slice(0, 8), modelName: chosen?.model ?? null, willCallModel: plan.willCallModel, hasFeatureTree: plan.hasFeatureTree, ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), featureMode: plan.featureMode, incrementalAnalysis: plan.incrementalAnalysis, autoFeatureUpdate: plan.autoFeatureUpdate, computationPath: plan.codeReused ? 'reused-verified-code' : plan.experimentalEngine ? 'experimental-shadow' : 'full', generationPlan, confirmation };
   }
   async analyze(state, selection, confirmation) {
     return this.serial(state.workspaceId, async () => {
@@ -245,15 +289,19 @@ export class WorkspaceEngine {
       if (state.running) throw new SafeError('分析正在进行；不会重复调用模型');
       const regenerate = confirmation?.retryFailed?'retry':confirmation?.featureMode === 'update' ? 'update' : confirmation?.featureMode === 'regenerate';
       const generateFeatures = typeof confirmation?.generateFeatures === 'boolean' ? confirmation.generateFeatures : true;
-      const preview = await this.preview(state, selection, regenerate, generateFeatures), expected = preview.confirmation;
+      const forceFull = confirmation?.forceFull ?? false;
+      const preview = await this.preview(state, selection, regenerate, generateFeatures, forceFull), expected = preview.confirmation;
       // Legacy confirmations remain accepted only for a new tree with no baseline.
       const legacy = confirmation && !Object.hasOwn(confirmation, 'featureMode') && preview.featureMode === 'generate' && !expected.existingTree;
       if (legacy) { delete expected.featureMode; delete expected.generateFeatures; }
+      // Older clients omitted false; absence never authorizes a reuse plan.
+      if (expected.codeReused === false && confirmation && !Object.hasOwn(confirmation, 'codeReused')) delete expected.codeReused;
       if (!confirmation || Object.keys(confirmation).length !== Object.keys(expected).length || Object.keys(expected).some(key => confirmation[key] !== expected[key])) throw new SafeError('提交、功能树或有效模型已变化；请重新确认开始分析');
       if (!this.live(state)) throw new SafeError('工程绑定已变化；请重新确认');
       if (state.running) throw new SafeError('分析正在进行；不会重复调用模型');
       const admission = { root: state.root, cache: state.cache, revision: state.revision };
-      const fresh = await this.featurePlan(state, regenerate, generateFeatures);
+      const fresh = { ...await this.featurePlan(state, regenerate, generateFeatures, {refresh:true}), ...await this.codePlan(state, forceFull), forceFull };
+      if (!!fresh.codeReused !== !!expected.codeReused || fresh.codeReuseBaseline !== expected.codeReuseBaseline) throw new SafeError('代码图缓存已变化；请重新确认开始分析');
       if (fresh.featureMode !== preview.featureMode || fresh.existingTree !== expected.existingTree || fresh.codeBaseline !== expected.codeBaseline || !!fresh.experimentalEngine !== !!expected.experimentalEngine || !!fresh.autoFeatureUpdate !== !!expected.autoFeatureUpdate) throw new SafeError('功能树已变化；请重新确认开始分析');
       if (preview.willCallModel && !this.ai?.draft) throw new SafeError('AI 服务暂不可用');
       const chosen = preview.willCallModel ? { provider: expected.provider, model: expected.model, ...(expected.reasoning ? { reasoningEffort: expected.reasoning } : {}) } : undefined;
@@ -274,20 +322,28 @@ export class WorkspaceEngine {
     let expectedPointer, expectedAI;
     try { expectedPointer = readFileSync(pointerPath); } catch (error) { if (error.code !== 'ENOENT') throw error; expectedPointer = null; }
     try { expectedAI = readFileSync(path.join(state.cache, 'ai-last-good.json')); } catch (error) { if (error.code !== 'ENOENT') throw error; expectedAI = null; }
+    if (plan?.codeReused && (!expectedPointer || createHash('sha256').update(expectedPointer).digest('hex') !== plan.codeReuseBaseline)) throw new SafeError('代码图缓存已变化；请重新确认开始分析');
     const controller = new AbortController(), runId = randomUUID(), revision = state.revision, commit = state.desiredCommit, startedAt = this.now();
     state.runContext={before:runCounts(this.status(state)),topologyBefore:captureTopology(state.cache,state.buildId),fromCommit:state.analyzedCommit,commit,kind:plan?.retryFailed?'retry-failed':!state.analyzedCommit?'full':['generate','regenerate'].includes(plan?.featureMode)?'feature-generation':state.analyzedCommit!==commit||plan?.featureMode==='update'?'incremental':'reanalyze'};
-    state.abort = controller; state.running = true; state.state = 'analyzing'; state.startedAt = startedAt; state.reason = null;
+    const activeLeases = new Map();
+    const holdBuild = async ({buildId,directory=path.join(state.cache,buildId)}) => {
+      if (activeLeases.has(buildId)) return;
+      const lease = await claimBuild(directory,{cacheRoot:state.cache,runId});
+      activeLeases.set(buildId,lease); state.activeBuilds.add(buildId);
+    };
+    state.activeBuilds = new Set(); state.abort = controller; state.running = true; state.state = 'analyzing'; state.startedAt = startedAt; state.reason = null;
     state.analysis = { ...idleAnalysis(), runId, state: 'running', stage: 'parse', startedAt, automatic: !manual,
       publishedScale: state.publishedScale ?? state.analysis?.progress?.scale ?? state.analysis?.publishedScale ?? null,
+      codeReused: plan?.codeReused === true, forceFull: plan?.forceFull === true,
       featureMode: plan?.featureMode ?? 'reuse', hasFeatureTree: plan?.hasFeatureTree ?? (plan ? !!plan.existingTree : null), autoFeatureUpdate: plan?.autoFeatureUpdate === true, willCallModel: !!selection||!!updateSelection, codePublished: false, repairAttempted: false, issues: [],
       computation: { path: (plan?.experimentalEngine ?? this.getPreferences(state).experimentalEngine) ? 'experimental-shadow' : 'full', planned: true } };
     state.analysis.progress = createProgress({runId,commit,startedAt,willCallModel:!!selection||plan?.autoFeatureUpdate===true,concurrency:this.getModelConcurrency(state)});
     state.progressJournal ??= new ProgressJournal(state.cache,state.root);
     state.analysis.runRecordContext=Object.fromEntries(Object.entries(state.runContext).filter(([key])=>key!=='topologyBefore'));
-    const persistProgress = () => { const a=state.running && state.analysis.state==='ready'?{...state.analysis,state:'running',finishedAt:null}:state.analysis; state.progressJournal.save(a); };
+    const persistProgress = () => { try { const a=state.running && state.analysis.state==='ready'?{...state.analysis,state:'running',finishedAt:null}:state.analysis; state.progressJournal.save(a); } catch { state.progressWriteFailures=(state.progressWriteFailures??0)+1; } };
     state.progressJournal.save(state.analysis,{begin:true});
     const emitProgress = event => { if(this.live(state)&&state.analysis.runId===runId){applyProgress(state.analysis.progress,event,this.now());state.analysis.percent=state.analysis.progress.percent;persistProgress();} };
-    const args = { root: state.root, gitRoot:state.gitRoot, projectSubdir:state.projectSubdir, cache: state.cache, commit, signal: controller.signal, runId, onProgress:emitProgress, previousBuildId:state.buildId, experimentalEngine: plan?.experimentalEngine ?? this.getPreferences(state).experimentalEngine };
+    const args = { root: state.root, gitRoot:state.gitRoot, projectSubdir:state.projectSubdir, cache: state.cache, commit, signal: controller.signal, runId, onProgress:emitProgress, onBuildCreated:holdBuild, previousBuildId:state.buildId, previousCommit:state.buildId ? state.analyzedCommit : undefined, forceFull:plan?.forceFull === true, experimentalEngine: plan?.experimentalEngine ?? this.getPreferences(state).experimentalEngine };
     let requiresAutoFeature = false;
     const valid = () => this.live(state) && !controller.signal.aborted && state.revision === revision && state.desiredCommit === commit && state.analysis.runId === runId && (!requiresAutoFeature || this.getPreferences(state).autoIncrementalUpdate);
     const guard = () => { if (!valid()) throw new SafeError('分析已取消或提交已变化；已发布的源码图与原功能树保持不变'); };
@@ -302,19 +358,31 @@ export class WorkspaceEngine {
       const finishedAt = this.now(), durationMs = finishedAt - startedAt;
       const analysis = { ...state.analysis, codePublished: true, ...(final ? { state: 'ready', percent: 100, elapsedMs: durationMs, finishedAt, error: null } : {}) };
       const saved = { root: state.root, gitRoot:state.gitRoot, projectSubdir:state.projectSubdir, buildId: result.buildId, analyzedCommit: commit, analyzerVersion: result.analyzerVersion, analysisProfile: result.analysisProfile ?? ANALYSIS_PROFILE,
-        nodes: result.nodes, edges: result.edges, detectedAt: state.detectedAt, startedAt, finishedAt, durationMs, analysis, ...(accepted ? { ai: accepted } : {}) };
-      const bytes = Buffer.from(JSON.stringify(saved)), temp = path.join(state.cache, `last-good.${runId}.tmp`);
+        ...(result.analyzerIdentity ? { analyzerIdentity: result.analyzerIdentity } : {}), nodes: result.nodes, edges: result.edges, detectedAt: state.detectedAt, startedAt, finishedAt, durationMs, analysis, ...(accepted ? { ai: accepted } : {}) };
+      const pointer = await stageGraphPointer(state.cache, saved); guard();
+      const bytes = Buffer.from(JSON.stringify(pointer)), temp = path.join(state.cache, `last-good.${runId}.tmp`);
       await fs.writeFile(temp, bytes, { mode: 0o600 }); guard();
       await checkHead(); guard();
       this.publish(state, temp, accepted, guard, expectedPointer, expectedAI); expectedPointer = bytes;
+      await retireCodeCheckpoint(path.join(state.cache,result.buildId)).catch(() => false);
+      const checkpointSource = result.computation?.checkpointSourceBuildId;
+      if (typeof checkpointSource === 'string' && /^build-[a-zA-Z0-9-]+$/.test(checkpointSource)) await retireCodeCheckpoint(path.join(state.cache,checkpointSource)).catch(() => false);
       if (accepted) expectedAI = readFileSync(path.join(state.cache, 'ai-last-good.json'));
       state.publishedScale = analysis.progress?.scale ?? state.publishedScale;
       Object.assign(state, result, { analyzedCommit: commit, analysisProfile: saved.analysisProfile, state: final ? 'current' : 'analyzing', reason: null, finishedAt, durationMs, analysis });
+      state.activeBuilds?.add(result.buildId); void this.prune(state);
     };
     const fork = async result => {
       const buildId = `build-${randomUUID()}`, directory = path.join(state.cache, buildId), source = path.join(state.cache, result.buildId);
       // Published HTML and all its payload files are immutable. Every later phase owns a new build.
-      await fs.cp(source, directory, { recursive: true, dereference: false, errorOnExist: true, force: false }); guard();
+      await holdBuild({buildId:result.buildId,directory:source});
+      await fs.mkdir(directory,{mode:0o700}); await holdBuild({buildId,directory});
+      const entries = await fs.opendir(source);
+      for await (const entry of entries) {
+        if(isBuildLeaseName(entry.name)||entry.name==='code-checkpoint.json'||isAnalysisDetail(entry.name))continue;
+        await fs.cp(path.join(source,entry.name),path.join(directory,entry.name),{recursive:true,dereference:false,errorOnExist:true,force:false,mode:fsConstants.COPYFILE_FICLONE}); guard();
+      }
+      state.activeBuilds?.add(buildId);
       return { ...result, buildId, graphPath: path.join(directory, 'view.html') };
     };
     const takeIssues = verified => {
@@ -333,14 +401,25 @@ export class WorkspaceEngine {
     state.task = (async () => {
       try {
         plan ??= await this.featurePlan(state); guard(); state.analysis.hasFeatureTree = plan.hasFeatureTree === true; state.analysis.autoFeatureUpdate = plan.autoFeatureUpdate === true; state.analysis.progress.model.requested = !!selection || plan.autoFeatureUpdate === true;
-        let result=plan?.retryFailed?await fork({buildId:state.buildId,projectWarnings:retryProjectWarnings,computation:{path:'reused-verified-code',reason:'same-commit-failed-group-retry',elapsedMs:0}}):await this.build(args);
-        if(plan?.retryFailed){emitProgress({scale:plan.retryScale,incremental:{changedJavaFiles:0,affectedMethods:0}});for(const id of ['parse-registration','symbol-linking','entry-data'])emitProgress({stage:id,state:'done',reused:true});} guard(); state.analysis.computation = result.computation ?? { path: args.experimentalEngine ? 'experimental-shadow' : 'full', elapsedMs: this.now() - startedAt };
+        const identity = plan.analyzerIdentity ?? await this.analyzerIdentity(); guard();
+        if (plan.retryFailed && !plan.codeReused) throw new SafeError('失败组重试需要当前分析器身份匹配的代码图');
+        // One heavy deterministic analysis per machine (JVM + whole-graph verification).
+        this.machineLock ??= new MachineLock(this.cacheRoot);
+        let releaseMachine;
+        try { releaseMachine = await this.machineLock.acquire(controller.signal, () => { state.analysis.waitingForMachine = true; persistProgress(); }); }
+        catch (error) { guard(); throw new SafeError(error?.code === 'MACHINE_LOCK_DEAD_OWNER' ? '上次分析进程已退出，但本机锁仍保留；请先确认没有遗留 Java，再人工清理本机分析锁；未启动分析' : '无法取得可信的本机分析锁；未启动分析'); }
+        state.analysis.waitingForMachine = false;
+        let result;
+        try {
+        result=plan.codeReused?await fork({...plan.reusedCode,...(plan.retryFailed?{projectWarnings:retryProjectWarnings}:{}),analyzerIdentity:identity,computation:{path:'reused-verified-code',reason:plan.retryFailed?'same-commit-failed-group-retry':'same-commit-current-code',elapsedMs:0}}):{...await this.build(args),...(identity?{analyzerIdentity:identity}:{})};
+        if(plan?.retryFailed||plan.codeReused){emitProgress({scale:plan.retryScale??plan.reuseScale,incremental:{changedJavaFiles:0,affectedMethods:0}});for(const id of ['parse-registration','symbol-linking','entry-data'])emitProgress({stage:id,state:'done',reused:true});} guard(); state.analysis.computation = result.computation ?? { path: args.experimentalEngine ? 'experimental-shadow' : 'full', elapsedMs: this.now() - startedAt };
         state.analysis.projectWarnings = result.projectWarnings ?? null;
         // Deterministic code verification+HTML are part of parse, before any paid request.
         const code = await this.verify({ ...args, mode: 'code' }, result); guard();
         if (code?.ok === false) throw new SafeError('源码图核对失败；未发布无效结果');
         takeIssues(code);
         await this.render({ ...args, mode: 'code' }, result); guard(); await publishResult(result);
+        } finally { await releaseMachine(); }
         stage('ai');
         if (plan.existingTree&&!(plan.retryFailed&&plan.featureMode==='update')) {
           const fallback = await fork(result); if (!selection) stage('verify');
@@ -389,16 +468,19 @@ export class WorkspaceEngine {
             error: cancelled ? null : { stage: state.analysis.stage, message: state.reason } };
           state.history.push({ commit, runId, discarded: !codePublished, codePublished }); state.history = state.history.slice(-12);
           if (codePublished) {
-            // Persist diagnostics/failed usage without touching any published build or AI pointer.
+            // Append diagnostics without replacing published payloads or the AI pointer.
             try {
-              const saved = JSON.parse(expectedPointer), bytes = Buffer.from(JSON.stringify({ ...saved, analysis: state.analysis }));
+              const saved = await stageGraphPointer(state.cache, { ...JSON.parse(expectedPointer), analysis: state.analysis });
+              const bytes = Buffer.from(JSON.stringify(saved));
               const temp = path.join(state.cache, `last-good.${runId}.status.tmp`); await fs.writeFile(temp, bytes, { mode: 0o600 });
-              if (this.live(state) && state.analysis.runId === runId && readFileSync(pointerPath).equals(expectedPointer)) { renameSync(temp, pointerPath); expectedPointer = bytes; }
+              if (this.live(state) && state.analysis.runId === runId && readFileSync(pointerPath).equals(expectedPointer)) { renameRetrySync(temp, pointerPath); expectedPointer = bytes; }
               else { try { unlinkSync(temp); } catch {} }
             } catch { /* Diagnostics never roll back a completed code publication. */ }
           }
         }
       } finally {
+        await Promise.allSettled([...activeLeases.values()].map(lease => lease.release()));
+        state.activeBuilds?.clear(); await this.prune(state);
         if (selection && this.ai.records?.get(state.workspaceId)?.runId === runId) this.ai.records.delete(state.workspaceId);
         state.running = false;applyProgress(state.analysis.progress,{terminal:state.analysis.state},this.now());state.analysis.percent=state.analysis.progress?.percent??state.analysis.percent;try{persistProgress();}catch{}
         this.recordRun(state);
@@ -406,6 +488,12 @@ export class WorkspaceEngine {
         if (this.live(state) && state.autoPending && this.getPreferences(state).autoIncrementalUpdate && state.analyzedCommit!==state.desiredCommit) this.start(state);
       }
     })();
+  }
+  /** Unreferenced, old build directories only; never a pointer target or a build of the live run. */
+  prune(state) {
+    if (state.pruning || !state.cache) return state.pruning ?? Promise.resolve([]);
+    state.pruning = (async () => { try { return await pruneBuilds(state.cache, [state.buildId, ...(state.activeBuilds ?? []), ...await pointerBuildIds(state.cache)]); } catch { return []; } finally { state.pruning = null; } })();
+    return state.pruning;
   }
   publish(state, temp, accepted, guard, expectedPointer, expectedAI) {
     const pointer = path.join(state.cache, 'last-good.json'), aiPointer = path.join(state.cache, 'ai-last-good.json');
@@ -416,11 +504,11 @@ export class WorkspaceEngine {
     const aiTemp = `${aiPointer}.${randomUUID()}.tmp`;
     let changedAI = false, changedGraph = false;
     try {
-      if (accepted) writeFileSync(aiTemp, JSON.stringify(accepted), { mode: 0o600, flag: 'wx' }); guard();
-      if (accepted) { renameSync(aiTemp, aiPointer); changedAI = true; }
-      renameSync(temp, pointer); changedGraph = true;
+      if (accepted) writeFileSync(aiTemp, JSON.stringify(slimPointer(accepted)), { mode: 0o600, flag: 'wx' }); guard();
+      if (accepted) { renameRetrySync(aiTemp, aiPointer); changedAI = true; }
+      renameRetrySync(temp, pointer); changedGraph = true;
     } catch (error) {
-      const restore = (target, bytes) => { if (bytes === null) { try { unlinkSync(target); } catch {} } else { const rollback = `${target}.${randomUUID()}.rollback`; writeFileSync(rollback, bytes, { mode: 0o600 }); renameSync(rollback, target); } };
+      const restore = (target, bytes) => { if (bytes === null) { try { unlinkSync(target); } catch {} } else { const rollback = `${target}.${randomUUID()}.rollback`; writeFileSync(rollback, bytes, { mode: 0o600 }); renameRetrySync(rollback, target); } };
       if (changedGraph) restore(pointer, previous); if (changedAI) restore(aiPointer, previousAI); throw error;
     } finally { try { unlinkSync(aiTemp); } catch {} }
   }

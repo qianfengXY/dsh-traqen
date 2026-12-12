@@ -37,6 +37,30 @@ class ProgressEventsTest {
         assertArrayEquals(original, IndexDocument.bytes(document));
     }
 
+    @Test void symbolCountersStayNumericAndLatestValuesFlushWithoutChangingTheIndex() throws Exception {
+        Path root = temp.resolve("repo"), output = temp.resolve("metrics.json");
+        Files.createDirectories(root);
+        ProgressEvents.symbolMetrics(1, 1, 1, 1, 1); // Disabled is a no-op.
+        assertFalse(Files.exists(output));
+        var document = Map.<String,Object>of("nodes", List.of());
+        byte[] original = IndexDocument.bytes(document);
+        ProgressEvents.begin(output, root, List.of(), List.of());
+        ProgressEvents.symbolMetrics(128, 80, 20, 48, 64);
+        ProgressEvents.symbolMetrics(256, 100, 25, 156, 128);
+        ProgressEvents.mapperMetrics(20, 40, 3);
+        ProgressEvents.finish(document);
+        var scale = new ObjectMapper().readTree(Files.readAllBytes(output)).path("scale");
+        var expected = Map.of("implementationCandidateVisits", 256L,
+                "implementationAncestorAttempts", 100L, "implementationAncestorFailures", 25L,
+                "implementationAncestorNegativeHits", 156L, "implementationSubtypeMemoHits", 128L,
+                "mapperEntityAttempts", 20L, "mapperEntityCacheHits", 40L, "mapperEntityFailures", 3L);
+        for (var entry : expected.entrySet()) {
+            assertTrue(scale.path(entry.getKey()).isIntegralNumber());
+            assertEquals(entry.getValue().longValue(), scale.path(entry.getKey()).asLong());
+        }
+        assertArrayEquals(original, IndexDocument.bytes(document));
+    }
+
     @Test void linkedSourceRootsFailClosedWithoutReadingTheirJavaFiles() throws Exception {
         Path root = temp.resolve("repo"), external = temp.resolve("outside");
         Files.createDirectories(root.resolve("src/main")); Files.createDirectories(external);

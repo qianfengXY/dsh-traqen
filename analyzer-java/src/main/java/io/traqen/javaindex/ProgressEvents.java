@@ -33,6 +33,23 @@ final class ProgressEvents {
     static void stage(String id,String state){ProgressEvents p=ACTIVE.get();if(p==null)return;long now=System.currentTimeMillis();
         @SuppressWarnings("unchecked") Map<String,Object> s=(Map<String,Object>)p.stages.computeIfAbsent(id,k->new LinkedHashMap<>(Map.of("id",id,"startedAt",now)));s.put("state",state);if(state.equals("done"))s.put("finishedAt",now);p.write(true);
     }
+    /** Fixed numeric diagnostics only; never part of the index or resolver decisions. */
+    static void symbolMetrics(long candidateVisits,long ancestorAttempts,long ancestorFailures,long ancestorNegativeHits,long subtypeMemoHits){
+        ProgressEvents p=ACTIVE.get();if(p==null)return;
+        p.scale.put("implementationCandidateVisits",candidateVisits);
+        p.scale.put("implementationAncestorAttempts",ancestorAttempts);
+        p.scale.put("implementationAncestorFailures",ancestorFailures);
+        p.scale.put("implementationAncestorNegativeHits",ancestorNegativeHits);
+        p.scale.put("implementationSubtypeMemoHits",subtypeMemoHits);
+        p.write(false);
+    }
+    static void mapperMetrics(long attempts,long hits,long failures){
+        ProgressEvents p=ACTIVE.get();if(p==null)return;
+        p.scale.put("mapperEntityAttempts",attempts);
+        p.scale.put("mapperEntityCacheHits",hits);
+        p.scale.put("mapperEntityFailures",failures);
+        p.write(false);
+    }
     static void finish(Map<String,Object> document){ProgressEvents p=ACTIVE.get();if(p==null)return;
         List<?> nodes=(List<?>)document.getOrDefault("nodes",List.of());for(String kind:List.of("http","job","table","test")){long count=nodes.stream().filter(n->n instanceof Map<?,?> m&&(kind.equals(m.get("protocol"))&&"entrypoint".equals(m.get("kind"))||kind.equals(m.get("kind")))).count();p.scale.put(switch(kind){case"http"->"httpEndpoints";case"job"->"scheduledJobs";case"table"->"tables";default->"tests";},count);}
         stage("parse-registration","done");if(p.stages.containsKey("symbol-linking"))stage("symbol-linking","done");stage("entry-data","done");p.write(true);ACTIVE.remove();

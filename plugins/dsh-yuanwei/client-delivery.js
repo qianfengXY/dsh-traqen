@@ -1,4 +1,4 @@
 // Presentation revision, not a source/index or analysis version.
-export const FRONTEND_VERSION='t84-project-roots-1';
+export const FRONTEND_VERSION='t88-live-ui-1';
 export const graphDeliveryVersion=state=>state.buildId?`${state.buildId}-ui-${FRONTEND_VERSION}`:state.buildId;
 export function refreshNoticeScript(){return `<script>(()=>{let current=false;const version=${JSON.stringify(FRONTEND_VERSION)};window.addEventListener('message',e=>{if(e.source===window.parent&&e.data?.source==='yuanwei-parent'&&e.data.type==='client-version'&&e.data.version===version){current=true;document.getElementById('yuanwei-refresh-notice')?.remove();}});const probe=()=>window.parent.postMessage({source:'yuanwei-viewer',type:'client-version-check'},'*');probe();setTimeout(probe,1000);setTimeout(()=>{if(current||window.parent===window)return;const n=document.createElement('div');n.id='yuanwei-refresh-notice';n.role='status';n.textContent='有新版本，请刷新 DSH 页面';n.style.cssText='position:fixed;top:0;left:0;right:0;padding:12px;z-index:100000;background:#fff3cd;color:#352800;text-align:center;font:600 14px system-ui';document.body.prepend(n);},3000);})();</script>`;}

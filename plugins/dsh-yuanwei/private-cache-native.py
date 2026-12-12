@@ -9,6 +9,51 @@ import struct
 import sys
 
 
+MAX_TREE_ENTRIES = 100000
+
+
+class TreeBudgetError(ValueError):
+    pass
+
+
+def verify_directory_tree(request, attributes, verify_file):
+    """Read-only native attribute/ACL inventory; never open file contents."""
+    root, directory = request.get('path'), request.get('directory')
+    for value in (root, directory):
+        if (not isinstance(value, str) or '\0' in value or not os.path.isabs(value)
+                or len(value) > 32000 or '..' in value.replace('\\', '/').split('/')):
+            raise ValueError('Invalid absolute cache path')
+    root, directory = os.path.abspath(root), os.path.abspath(directory)
+    if (os.path.normcase(os.path.commonpath([root, directory])) != os.path.normcase(root)
+            or os.path.normcase(root) == os.path.normcase(directory)):
+        raise ValueError('Invalid cache subtree')
+
+    def check(target, require_directory=False):
+        flags = attributes(target)
+        if flags == 0xffffffff or flags & 0x400 or (require_directory and not flags & 0x10):
+            raise ValueError('Missing or reparse cache')
+        return bool(flags & 0x10)
+
+    check(root, True)
+    current = root
+    for part in os.path.relpath(directory, root).split(os.sep):
+        current = os.path.join(current, part)
+        check(current, True)
+    pending, count = [directory], 0
+    while pending:
+        current = pending.pop()
+        check(current, True)
+        with os.scandir(current) as entries:
+            for entry in entries:
+                count += 1
+                if count > MAX_TREE_ENTRIES:
+                    raise TreeBudgetError('Directory entry budget exceeded')
+                if check(entry.path):
+                    pending.append(entry.path)
+                else:
+                    verify_file(entry.path)
+
+
 def apply_request(request):
     if os.name != 'nt' or sys.version_info < (3, 10):
         raise ValueError('Windows Python 3.10+ required')
@@ -68,19 +113,12 @@ def apply_request(request):
         finally:
             kernel.LocalFree(pointer)
 
-    path, action = request.get('path'), request.get('action')
-    if not isinstance(path, str) or '\0' in path or not os.path.isabs(path) or len(path) > 32000:
-        raise ValueError('Invalid absolute cache path')
-    if not path.startswith('\\\\?\\'):
-        path = ('\\\\?\\UNC\\' + path[2:]) if path.startswith('\\\\') else ('\\\\?\\' + path)
-    attributes = kernel.GetFileAttributesW(path)
-    if attributes == 0xffffffff or attributes & 0x400:
-        raise ValueError('Missing or reparse cache')
-    directory = bool(attributes & 0x10)
-    if action not in {'protect-directory', 'verify-file'} or directory != (action == 'protect-directory'):
-        raise ValueError('Invalid cache operation')
+    def extended(path):
+        if not path.startswith('\\\\?\\'):
+            return ('\\\\?\\UNC\\' + path[2:]) if path.startswith('\\\\') else ('\\\\?\\' + path)
+        return path
 
-    def inspect():
+    def inspect(path):
         owner, dacl, descriptor = void(), void(), void()
         status = api.GetNamedSecurityInfoW(path, 1, 0x00000005, C.byref(owner), None, C.byref(dacl), None, C.byref(descriptor))
         try:
@@ -95,7 +133,47 @@ def apply_request(request):
                 kernel.LocalFree(descriptor)
             raise
 
-    dacl, descriptor, control = inspect()
+    def verify_acl(path, protected_directory=False):
+        dacl, descriptor, control = inspect(extended(path))
+        try:
+            if protected_directory and not control & 0x1000:
+                raise ValueError('Unprotected directory')
+            revision, _, size, count, _ = struct.unpack('<BBHHH', C.string_at(dacl, 8))
+            if revision not in {2, 4} or not 8 <= size <= 65535 or not 1 <= count <= 64:
+                raise ValueError('Invalid DACL')
+            full = False
+            for index in range(count):
+                ace = void()
+                if not api.GetAce(dacl, index, C.byref(ace)):
+                    raise ValueError('DACL enumeration failed')
+                kind, flags, length, mask = struct.unpack('<BBHI', C.string_at(ace, 8))
+                if kind != 0 or flags & 0x08 or length < 16:
+                    raise ValueError('Unexpected access rule')
+                sid = sid_bytes(ace.value + 8)
+                if 8 + len(sid) > length or sid not in allowed:
+                    raise ValueError('Nonprivate access rule')
+                if sid == current and mask & 0x001f01ff == 0x001f01ff:
+                    full = True
+            if not full:
+                raise ValueError('Missing current-user control')
+        finally:
+            kernel.LocalFree(descriptor)
+
+    if request.get('action') == 'verify-directory-tree':
+        verify_directory_tree(request, lambda target: kernel.GetFileAttributesW(extended(target)), verify_acl)
+        return  # No SetNamedSecurityInfoW and no source/configuration reads.
+
+    path, action = request.get('path'), request.get('action')
+    if not isinstance(path, str) or '\0' in path or not os.path.isabs(path) or len(path) > 32000:
+        raise ValueError('Invalid absolute cache path')
+    path = extended(path)
+    attributes = kernel.GetFileAttributesW(path)
+    if attributes == 0xffffffff or attributes & 0x400:
+        raise ValueError('Missing or reparse cache')
+    directory = bool(attributes & 0x10)
+    if action not in {'protect-directory', 'verify-file'} or directory != (action == 'protect-directory'):
+        raise ValueError('Invalid cache operation')
+    dacl, descriptor, control = inspect(path)
     kernel.LocalFree(descriptor)
     if directory:
         aces = [struct.pack('<BBHI', 0, 3, 8 + len(sid), 0x001f01ff) + sid for sid in allowed]
@@ -104,36 +182,16 @@ def apply_request(request):
         # Replace the DACL atomically; never reset to a broadly inherited policy.
         if api.SetNamedSecurityInfoW(path, 1, 0x80000004, None, None, acl, None):
             raise ValueError('DACL protection failed')
-    dacl, descriptor, control = inspect()
-    try:
-        if directory and not control & 0x1000:
-            raise ValueError('Unprotected directory')
-        revision, _, size, count, _ = struct.unpack('<BBHHH', C.string_at(dacl, 8))
-        if revision not in {2, 4} or not 8 <= size <= 65535 or not 1 <= count <= 64:
-            raise ValueError('Invalid DACL')
-        full = False
-        for index in range(count):
-            ace = void()
-            if not api.GetAce(dacl, index, C.byref(ace)):
-                raise ValueError('DACL enumeration failed')
-            kind, flags, length, mask = struct.unpack('<BBHI', C.string_at(ace, 8))
-            if kind != 0 or flags & 0x08 or length < 16:
-                raise ValueError('Unexpected access rule')
-            sid = sid_bytes(ace.value + 8)
-            if 8 + len(sid) > length or sid not in allowed:
-                raise ValueError('Nonprivate access rule')
-            if sid == current and mask & 0x001f01ff == 0x001f01ff:
-                full = True
-        if not full:
-            raise ValueError('Missing current-user control')
-    finally:
-        kernel.LocalFree(descriptor)
+    verify_acl(path, directory)
 
 
 if __name__ == '__main__':
     try:
         apply_request(json.loads(sys.stdin.buffer.read().decode('utf-8')))
         sys.stdout.write('private-cache-ok\n')
+    except TreeBudgetError:
+        sys.stderr.write('private-cache-budget-entries\n')
+        raise SystemExit(1)
     except Exception:
         sys.stderr.write('Private cache ACL rejected\n')
         raise SystemExit(1)

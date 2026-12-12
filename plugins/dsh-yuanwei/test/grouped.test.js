@@ -13,14 +13,14 @@ async function fixture(t, options = {}) {
   const root = path.join(cache, 'repo'), build = path.join(cache, 'build-fixture'); await fs.mkdir(root); await fs.mkdir(build);
   for (const args of [['init','-q'],['-c','user.name=Test','-c','user.email=t@invalid','-c','core.hooksPath=/dev/null','commit','--allow-empty','-qm','fixture']]) execFileSync('git',args,{cwd:root});
   const commit = execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
-  const groups = [0,1].map(i => ({ id: 'g_test'+i, key:'Controller'+i, entryIds:['http:GET /'+i], contentHash:'content'+i, file:'group'+i+'.json', inputBytes:200,
+  const groups = Array.from({length:options.groupCount??2},(_,i)=>i).map(i => ({ id: 'g_test'+i, key:'Controller'+i, entryIds:['http:GET /'+i], contentHash:'content'+i, file:'group'+i+'.json', inputBytes:200,
     scopeNodeIds:['http:GET /'+i], bindingEvidence:{}, input:{version:'fixture',group:i,entries:[{id:'http:GET /'+i}]} }));
   for(const g of groups) await fs.writeFile(path.join(build,g.file),JSON.stringify(g));
   const calls = [], events = [];
   const service = { cacheRoot:cache,groupCacheRoot:path.join(cache,'groups'),now:()=>Date.now(),disposed:false,
     llm:{async *stream(request){const input=JSON.parse(request.messages[0].content[0].text),kind=input.features?'summary':'group';calls.push({kind,id:input.group});options.onCall?.({kind,id:input.group});
       if(options.fail?.({kind,id:input.group}))throw Error('fixture model failure');
-      const response=kind==='summary'?{domains:[{title:'测试业务',modules:[{title:'业务模块',features:input.features.map(f=>f.id)}]}]}:{features:input.entries.map(e=>({title:'已核对功能',summary:'一句摘要',bindings:[{role:'entry',node:e.id}],statements:[]})),unassigned:{entries:[]}};
+      const response=kind==='summary'?{domains:[{title:'测试业务',modules:[{title:'业务模块',features:input.features.map(f=>f.id)}]}]}:{features:input.entries.map(e=>({title:'已核对功能',summary:options.summary??'一句摘要',bindings:[{role:'entry',node:e.id}],statements:[]})),unassigned:{entries:[]}};
       yield{type:'text-delta',text:JSON.stringify(response)};yield{type:'usage',usage:{inputTokens:30,outputTokens:10,totalTokens:40}};yield{type:'finish',reason:{kind:'stop'}};}},
     async groupBridge(command,prepared,extra){if(command==='verify'){const response=JSON.parse(await fs.readFile(extra.response,'utf8')),group=JSON.parse(await fs.readFile(extra.group,'utf8'));
       const result={ok:true,features:response.features.map((f,i)=>({...f,id:'f_'+group.id.slice(2)+'_'+i})),unassigned:response.unassigned,anchors:group.bindingEvidence};
@@ -38,6 +38,53 @@ test('groups, one summary, aggregate usage, then every request is a verified cac
  const f=await fixture(t);const first=await f.run();assert.equal(first.report.passedGroups,2);assert.equal(f.calls.length,3);assert.equal(first.report.usage.totalTokens,120);assert.equal(first.calls.length,3);for(const c of first.calls){assert.ok(Number.isFinite(c.durationMs));assert.equal(c.durationMs,c.elapsedMs);assert.equal(c.durationMs,c.finishedAt-c.startedAt);}
  const second=await f.run();assert.equal(second.report.cachedGroups,2);assert.equal(second.report.summary.status,'cached');assert.equal(f.calls.length,3);assert.deepEqual(second.report.usage,{});
  assert(f.events.some(e=>e.groups[0].status==='calling'));assert(f.events.some(e=>e.groups[0].status==='verifying'));
+});
+
+test('T88 oversized final summary uses deterministic fallback without a model call and resumes free',async t=>{
+ const f=await fixture(t,{summary:'长'.repeat(10000)}),first=await f.run();
+ assert.equal(f.calls.filter(c=>c.kind==='summary').length,0);assert.equal(first.report.summary.status,'skipped-budget');assert.equal(first.report.summary.fallbackUsed,true);assert.equal(first.data.features.length,2);
+ assert.ok(first.report.summary.inputBytes>first.report.summary.inputBudgetBytes);assert.equal(first.report.verifiedGroups,2);
+ const before=f.calls.length,second=await f.run();assert.equal(f.calls.length,before);assert.equal(second.report.cachedGroups,2);assert.equal(second.report.verifiedGroups,2);assert.deepEqual(second.data,first.data);
+});
+
+test('T88 complete group-file budget is checked before any group charge; other groups still publish',async t=>{
+ const f=await fixture(t),file=path.join(f.build,'group1.json');const group=JSON.parse(await fs.readFile(file,'utf8'));
+ await fs.writeFile(file,JSON.stringify({...group,scopePadding:'x'.repeat(256*1024)}));
+ const result=await f.run();assert.deepEqual(f.calls.filter(c=>c.kind==='group').map(c=>c.id),[0]);
+ assert.equal(result.report.failedGroups,1);assert.equal(result.report.passedGroups,1);assert.equal(result.report.partial,true);assert.match(result.report.groups[1].reason,/256 KiB/);
+ assert.equal(result.data.features.length,1);assert.equal(result.data.unassigned.entries[0].node,'http:GET /1');
+});
+
+test('T88 complete group-file byte limit is inclusive and matches verifier contract',async t=>{
+ const f=await fixture(t),file=path.join(f.build,'group1.json'),group=JSON.parse(await fs.readFile(file,'utf8'));
+ const padded={...group,scopePadding:''};padded.scopePadding='x'.repeat(256*1024-Buffer.byteLength(JSON.stringify(padded)));
+ await fs.writeFile(file,JSON.stringify(padded));assert.equal((await fs.stat(file)).size,256*1024);
+ const result=await f.run();assert.equal(result.report.passedGroups,2);assert.equal(result.report.failedGroups,0);
+});
+
+test('T88 failed-only retry refuses oversized successful-group artifact before widening work',async t=>{
+ const f=await fixture(t);await f.run();const before=f.calls.length,file=path.join(f.build,'group0.json'),group=JSON.parse(await fs.readFile(file,'utf8'));
+ await fs.writeFile(file,JSON.stringify({...group,scopePadding:'x'.repeat(256*1024)}));
+ await assert.rejects(f.run(undefined,{onlyGroupIds:['g_test1']}),/256 KiB/);assert.equal(f.calls.length,before);
+});
+
+test('T88 zero-call cache verification uses bounded batches and preserves all groups',async t=>{
+ const f=await fixture(t,{groupCount:18});await f.run();const before=f.calls.length,batches=[];
+ f.service.verifyCachedGroups=async(_prepared,items)=>{
+  batches.push(items.length);assert.ok(Buffer.byteLength(JSON.stringify(items))<=4*1024*1024);const result={};
+  for(const item of items){const group=JSON.parse(await fs.readFile(item.groupFile,'utf8')),cached=JSON.parse(await fs.readFile(path.join(f.service.groupCacheRoot,groupCacheKey(group,f.prepared.chosen)+'.json'),'utf8'));result[group.id]=cached.result;}
+  return result;
+ };
+ const result=await f.run();assert.deepEqual(batches,[16,2]);assert.equal(f.calls.length,before);assert.equal(result.report.cachedGroups,18);assert.equal(result.data.features.length,18);
+});
+test('T88 missing batch-verification results stop without any paid fallback',async t=>{
+ const f=await fixture(t);await f.run();const before=f.calls.length;f.service.verifyCachedGroups=async()=>({});
+ await assert.rejects(f.run(),/批量核对结果不完整/);assert.equal(f.calls.length,before);
+});
+test('T88 cancellation during cached batch verification stops before publication or calls',async t=>{
+ const f=await fixture(t);await f.run();const before=f.calls.length,controller=new AbortController();let publications=0;
+ f.service.verifyCachedGroups=async()=>{controller.abort();return {};};
+ await assert.rejects(f.run(controller.signal,{onPartial:async()=>{publications++;}}),/取消/);assert.equal(f.calls.length,before);assert.equal(publications,0);
 });
 
 test('a failed group is explicitly unassigned while verified groups remain publishable',async t=>{

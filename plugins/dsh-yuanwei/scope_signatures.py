@@ -214,6 +214,28 @@ def model_source_facts(index, snapshot, facts):
             if c in ('"', "'"): state = c; out.append('"<literal>"'); i += 1; continue
             out.append(c); i += 1
         return re.sub(r'\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?[fFdDlL]?)\b', '<number>', ''.join(out)).splitlines()
+    # Bundle hashes attest bytes, not field types. Validate before projecting
+    # source facts into model input; numeric literals must never masquerade as
+    # identifiers or hashes. Missing optional fields remain absent.
+    types = {}
+    for name, fact in facts.items():
+        if not isinstance(fact, dict):
+            raise ValueError('Invalid model source facts')
+        for key in ('types', 'declaredNames', 'usedNames'):
+            if key in fact and (not isinstance(fact[key], list) or
+                                any(type(item) is not str for item in fact[key])):
+                raise ValueError('Invalid model source facts')
+        if 'apiSha256' in fact and (type(fact['apiSha256']) is not str or
+                                   not re.fullmatch(r'[0-9a-f]{64}', fact['apiSha256'])):
+            raise ValueError('Invalid model source facts')
+        for owner in fact.get('types', []):
+            item = {'file': name}
+            if 'apiSha256' in fact:
+                item['apiSha256'] = fact['apiSha256']
+            for source, target in (('declaredNames', 'names'), ('usedNames', 'usedTypes')):
+                if source in fact:
+                    item[target] = fact[source][:200]
+            types[owner] = item
     files, windows, total = {}, {}, 0
     for node in index.get('nodes', []):
         if node.get('sourceSet') == 'test' or node.get('kind') not in ('symbol', 'entrypoint'): continue
@@ -232,5 +254,4 @@ def model_source_facts(index, snapshot, facts):
         total += len(json.dumps(item).encode())
         if total > 2*1024*1024: break
         windows[node['id']] = item
-    types = {owner: {'file': name, 'apiSha256': f.get('apiSha256'), 'names': f.get('declaredNames', [])[:200], 'usedTypes': f.get('usedNames', [])[:200]} for name, f in facts.items() for owner in f.get('types', [])}
     return {'methods': windows, 'types': types, 'privacy': 'indexed production windows only; strings/text-blocks/chars/numbers/comments redacted; no config values or SQL text'}

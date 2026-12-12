@@ -502,20 +502,34 @@ class SourceFingerprintsTest {
 
     @Test void commandErrorsHaveNonzeroExitWithoutWritingOutput() throws Exception {
         Fixture f = fixture(); source(f, FILE, "class Outer { broken syntax"); files(f, FILE);
-        Path state = directory();
-        List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-XX:-UsePerfData", "-XX:ErrorFile=" + state.resolve("hs_err_pid%p.log"),
-                "-Duser.home=" + state, "-Djava.io.tmpdir=" + state,
-                "-Dtraqen.workspace=" + System.getProperty("traqen.workspace", System.getProperty("user.dir")),
-                "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")), Main.class.getName()));
-        command.addAll(List.of(args(f)));
-        ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
-        for (String key : List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTIONS")) builder.environment().remove(key);
-        builder.environment().put("HOME", state.toString()); builder.environment().put("TMPDIR", state.toString());
-        Process process = builder.start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertEquals(2, process.waitFor(), output); assertTrue(output.contains("traqen-java: Cannot parse Java source"), output);
+        // Maven already owns the sole JVM. The process-level exit is checked
+        // serially after Maven exits in a separate CLI check.
+        var bytes = new java.io.ByteArrayOutputStream();
+        int code;
+        try (var error = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            code = Main.exitCode(args(f), error);
+        }
+        String output = bytes.toString(StandardCharsets.UTF_8);
+        assertEquals(2, code);
+        assertEquals(List.of("java.io.IOException", "\tat io.traqen.javaindex.Main.runInternal(Unknown Source)"),
+                output.lines().toList());
+        assertFalse(output.contains("Cannot parse Java source"));
+        assertFalse(output.contains("broken syntax"));
+        assertFalse(output.contains(FILE));
+        assertFalse(output.contains(f.repo.toString()));
+        assertFalse(Files.exists(f.output));
         assertFalse(Files.exists(f.output.getParent()));
+    }
+
+    @Test void successfulCommandReturnsZeroWithoutDiagnostics() throws Exception {
+        Fixture f = fixture(); source(f, FILE, "class Outer { void ok() {} }"); files(f, FILE);
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var error = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            assertEquals(0, Main.exitCode(args(f), error));
+        }
+        assertEquals("", bytes.toString(StandardCharsets.UTF_8));
+        assertTrue(Files.isRegularFile(f.output));
+        assertTrue(JSON.readTree(f.output.toFile()).path("files").isArray());
     }
 
     @Test void rejectsInvalidAndDuplicateCommandOptions() throws Exception {

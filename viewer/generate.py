@@ -292,9 +292,12 @@ def derive(index, *, plugin_safe=False):
     """Compute navigation metadata from explicit graph/evidence only, not code."""
     nodes = validate_graph(index, plugin_safe=plugin_safe)
     adjacency = defaultdict(list)
+    rules_by_from = defaultdict(set)
     for edge in index['edges']:
         if edge['kind'] in KINDS:
             adjacency[edge['from']].append(edge)
+        elif edge['kind'] in RULE_KINDS:
+            rules_by_from[edge['from']].add(edge['to'])
     for edges in adjacency.values():
         edges.sort(key=lambda e: (e['to'], e['kind']))
     # Location association is not an inferred call relation. Include diagnostics
@@ -302,9 +305,13 @@ def derive(index, *, plugin_safe=False):
     locations = {key: list(evidences(node)) for key, node in nodes.items()}
     for edge in index['edges']:
         locations[edge['from']].extend(evidences(edge))
+    diagnostics_by_file = defaultdict(list)
+    for i, diag in enumerate(index['diagnostics']):
+        diagnostics_by_file[diag['evidence']['file']].append((i, diag['evidence']))
     diagnostics_by_node = {
-        key: [i for i, diag in enumerate(index['diagnostics'])
-              if any(overlaps(diag['evidence'], ev) for ev in locations[key])]
+        key: sorted({i for ev in locations[key]
+                     for i, diagnostic in diagnostics_by_file.get(ev['file'], ())
+                     if overlaps(diagnostic, ev)})
         for key in sorted(nodes)
     }
     reverse = {key: groups() for key in sorted(nodes)}
@@ -322,18 +329,20 @@ def derive(index, *, plugin_safe=False):
             reach[LEVELS[rank]].append(target)
             reverse[target][LEVELS[rank]].append(key)
         methods = sorted(n for n in best if nodes[n]['kind'] in ('symbol', 'data_operation'))
+        # Classify each operation using the path to *that access edge*, not
+        # the table's overall best route (a certain read cannot certify write).
+        operation_ranks_by_table = defaultdict(dict)
+        for source, rank in best.items():
+            for edge in adjacency.get(source, ()):
+                if edge['kind'] != 'accesses':
+                    continue
+                operation_ranks = operation_ranks_by_table[edge['to']]
+                access_rank = max(rank, RANK[edge['certainty']])
+                for op in edge.get('operations') or [edge['operation']]:
+                    operation_ranks[op] = min(operation_ranks.get(op, 3), access_rank)
         tables = []
         for target in sorted(n for n in best if nodes[n]['kind'] == 'table'):
-            # Classify each operation using the path to *that access edge*, not
-            # the table's overall best route (a certain read cannot certify write).
-            operation_ranks = {}
-            for source, rank in best.items():
-                for edge in adjacency.get(source, ()):
-                    if edge['kind'] != 'accesses' or edge['to'] != target:
-                        continue
-                    access_rank = max(rank, RANK[edge['certainty']])
-                    for op in edge.get('operations') or [edge['operation']]:
-                        operation_ranks[op] = min(operation_ranks.get(op, 3), access_rank)
+            operation_ranks = operation_ranks_by_table[target]
             operation_reach = {op: LEVELS[rank] for op, rank in sorted(operation_ranks.items())}
             tables.append({'id': target, 'reach': LEVELS[best[target]],
                            'operations': sorted(operation_reach), 'operationReach': operation_reach})
@@ -342,9 +351,8 @@ def derive(index, *, plugin_safe=False):
         related = set(diagnostics_by_node[key])
         for method in methods:
             related.update(diagnostics_by_node[method])
-        for edge in index['edges']:
-            if edge['from'] == key and edge['kind'] in RULE_KINDS:
-                related.update(diagnostics_by_node[edge['to']])
+        for target in rules_by_from.get(key, ()):
+            related.update(diagnostics_by_node[target])
         entries[key] = {'reach': reach, 'methods': methods, 'tables': tables,
                         'diagnostics': sorted(related)}
     files = {ev['file']: {'methods': [], 'entries': groups()} for ev in evidences(index)}
@@ -864,21 +872,14 @@ def make_payload(index, repo_root, doc_status=None, source_map=None, *, workbenc
     return payload
 
 
-def render(payload, *, linked=False):
-    """Render the historical shell by default; T17 linked navigation is opt-in."""
-    # Raw text in script elements must not contain </script>, HTML comments or
-    # line separators. Escaping '<' also prevents embedded source from adding tags.
-    packed = 'workbench' in payload and payload['index']['schemaVersion'] in ('0.8', '0.9', '0.10', '0.10.1', '0.11.0')
-    data = json.dumps(pack(payload, compact=True) if packed else payload, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
-    for char, escaped in (('&', '\\u0026'), ('<', '\\u003c'), ('>', '\\u003e'),
-                          ('\u2028', '\\u2028'), ('\u2029', '\\u2029')):
-        data = data.replace(char, escaped)
-    if 'workbench' in payload:
-        base, t10 = ((LINKED_TEMPLATE, LINKED_T10_TEMPLATE) if linked else
-                     (WORKBENCH_TEMPLATE, WORKBENCH_T10_TEMPLATE))
-        template = t10 if uses_t10(payload.get('docStatus')) else base
+def _render_template(payload, *, linked, packed, workbench, t10):
+    """Shared shell selection; payload here may contain metadata only."""
+    if workbench:
+        base, t10_template = ((LINKED_TEMPLATE, LINKED_T10_TEMPLATE) if linked else
+                              (WORKBENCH_TEMPLATE, WORKBENCH_T10_TEMPLATE))
+        template = t10_template if t10 else base
     else:
-        template = T10_TEMPLATE if uses_t10(payload.get('docStatus')) else TEMPLATE
+        template = T10_TEMPLATE if t10 else TEMPLATE
     if linked and payload.get('privacy', {}).get('mode') == 'plugin':
         template = plugin_history_template(template)
     if packed:
@@ -893,6 +894,42 @@ def render(payload, *, linked=False):
         top_bar = json.dumps(top_bar_metadata(payload), ensure_ascii=True, sort_keys=True,
                              separators=(',', ':')).replace('&', '\\u0026').replace('<', '\\u003c').replace('>', '\\u003e')
         template = template.replace('@@TOP_BAR@@', top_bar)
+    return template
+
+
+def iter_render_packed(artifact, *, linked=False):
+    """Independent packed-render: validate, inspect metadata, stream unchanged data.
+
+    No full unpack, derive, source reads, or second pack is performed.
+    """
+    if __package__:
+        from .packed_artifact import validate, render_facts, json_chunks
+    else:
+        from packed_artifact import validate, render_facts, json_chunks
+    validate(artifact)
+    facts, workbench, t10 = render_facts(artifact)
+    template = _render_template(facts, linked=linked, packed=True, workbench=workbench, t10=t10)
+    before, after = template.split('@@PAYLOAD@@')
+    yield before
+    yield from json_chunks(artifact, escape_html=True)
+    yield after.rstrip('\n') + '\n'
+
+
+def render_packed(artifact, *, linked=False):
+    """String convenience API; staged transport uses iter_render_packed instead."""
+    return ''.join(iter_render_packed(artifact, linked=linked))
+
+
+def render(payload, *, linked=False):
+    """Render raw historical inputs compatibly; linked navigation stays opt-in."""
+    if __package__:
+        from .packed_artifact import json_chunks
+    else:
+        from packed_artifact import json_chunks
+    packed = 'workbench' in payload and payload['index']['schemaVersion'] in ('0.8', '0.9', '0.10', '0.10.1', '0.11.0')
+    template = _render_template(payload, linked=linked, packed=packed,
+                                workbench='workbench' in payload, t10=uses_t10(payload.get('docStatus')))
+    data = ''.join(json_chunks(pack(payload, compact=True) if packed else payload, escape_html=True))
     return template.replace('@@PAYLOAD@@', data).rstrip('\n') + '\n'
 
 

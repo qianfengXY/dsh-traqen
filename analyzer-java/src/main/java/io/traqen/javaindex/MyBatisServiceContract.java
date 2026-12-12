@@ -8,7 +8,7 @@ import java.util.*;
  * The two IService models deliberately share one flattened API, not a fictitious
  * inheritance relationship between the historical namespaces. Real declarations
  * still win in FrameworkInference; their repository/chain declaring types are
- * recognized here as well. See results/T87/mybatis-plus-contract.md for sources.
+ * recognized here as well.
  */
 final class MyBatisServiceContract {
     static final List<String> SERVICE_PACKAGES = List.of(

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import {renameRetry} from './resilience.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SafeError } from './core.js';
@@ -24,7 +25,7 @@ export class ModelSettings {
   async persist(value) {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const temp = `${this.file}.${randomUUID()}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 }); await fs.rename(temp, this.file);
+    await fs.writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600 }); await renameRetry(temp, this.file);
   }
   async catalog() {
     const groups = [], failures = [];

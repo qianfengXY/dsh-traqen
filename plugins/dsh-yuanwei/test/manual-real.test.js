@@ -43,7 +43,7 @@ async function fixture(t, transform = value => value, repairTransform = input =>
     assert.equal(await fs.realpath(directory), directory); assert.equal(path.dirname(directory), base); await writable(directory); await fs.rm(directory, { recursive: true, force: true });
   });
   const selection = { provider: 'fixture', model: 'fixture-model', reasoningEffort: 'high' }; engine.selectModel=async()=>selection;
-  return { engine, ai, state, root, java, llm, phases, launch: async (generateFeatures=true) => engine.analyze(state, selection, (await engine.preview(state, selection,false,generateFeatures)).confirmation),
+  return { engine, ai, state, root, java, llm, phases, launch: async (generateFeatures=true, forceFull=false) => engine.analyze(state, selection, (await engine.preview(state, selection,false,generateFeatures,forceFull)).confirmation),
     settle: async () => { while (state.running) await state.task; } };
 }
 
@@ -106,7 +106,10 @@ test('T61 experimental adapter runs only after explicit opt-in and honestly repo
   const h = await fixture(t, value => value, input => ({ features: input.badFeatures }), { files: { 'src/main/resources/private.yml': 'SYNTHETIC_MUST_NOT_EXPORT: fixture-only\n' } }); await h.engine.savePreferences(h.state, { autoIncremental: false, autoUpdateFeatures: false, experimentalEngine: true });
   await h.launch(); await h.settle(); assert.equal(h.state.analysis.state, 'ready', JSON.stringify(h.state.analysis)); assert.equal(h.llm.calls, 1);
   assert.equal(h.state.analysis.computation.path, 'experimental-shadow'); assert.equal(h.state.analysis.computation.engineMode, 'full'); assert.equal(h.state.analysis.computation.reason, 'no-baseline');
-  await h.launch(); await h.settle(); assert.equal(h.state.analysis.state, 'ready', JSON.stringify(h.state.analysis)); assert.equal(h.llm.calls, 1);
+  // Same-commit default correctly reuses code; explicitly force a parse to exercise the opted-in adapter.
+  await h.launch(true, true); await h.settle(); assert.equal(h.state.analysis.state, 'ready', JSON.stringify(h.state.analysis)); assert.equal(h.llm.calls, 1);
+  assert.equal(h.state.analysis.forceFull, true); assert.equal(h.state.analysis.codeReused, false);
+  assert.equal(h.state.analysis.computation.path, 'experimental-shadow');
   assert.equal(h.state.analysis.computation.reason, 'small-project-full'); assert.equal(h.state.analysis.computation.shadow.checked, false);
   await assert.rejects(fs.access(path.join(path.dirname(h.state.graphPath), 'snapshot/src/main/resources/private.yml')));
   const proof = JSON.parse(await fs.readFile(path.join(path.dirname(h.state.graphPath), 'snapshot-source.json'), 'utf8')); assert.equal(proof.root, h.root); assert.equal(proof.commit, h.state.desiredCommit);
@@ -119,7 +122,9 @@ test('T61 experimental adapter runs only after explicit opt-in and honestly repo
 test('real unchanged-commit manual reuse verifies and publishes a new immutable graph with zero model calls', { timeout: 120000 }, async t => {
   const h = await fixture(t); await h.launch(); await h.settle(); const priorBuild = h.state.buildId, priorView = h.state.graphPath, oldHTML = await fs.readFile(priorView, 'utf8');
   await h.launch(); await h.settle(); assert.equal(h.llm.calls, 1); assert.equal(h.state.analysis.state, 'ready', JSON.stringify(h.state.analysis)); assert.equal(h.state.analysis.featureMode, 'reuse');
-  assert.notEqual(h.state.buildId, priorBuild); assert.equal(await fs.readFile(priorView, 'utf8'), oldHTML); assert.deepEqual(h.phases.slice(6), ['parse', 'verify:code', 'render:code', 'verify:reuse', 'render:reuse']);
+  assert.notEqual(h.state.buildId, priorBuild); assert.equal(await fs.readFile(priorView, 'utf8'), oldHTML); assert.deepEqual(h.phases.slice(6), ['verify:code', 'render:code', 'verify:reuse', 'render:reuse']);
+  assert.equal(h.phases.filter(phase => phase === 'parse').length, 1, 'unchanged commit never starts a second parser');
+  assert.equal(h.state.analysis.codeReused, true); assert.equal(h.state.analysis.computation.reason, 'same-commit-current-code');
   const report = JSON.parse(await fs.readFile(path.join(path.dirname(h.state.graphPath), 'ai-feature-status.json'), 'utf8')); assert.equal(report.summary.verified, 3); assert.equal(report.summary.pending, 0);
 });
 

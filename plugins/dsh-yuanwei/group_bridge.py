@@ -16,14 +16,18 @@ def main():
         p.add_argument('--' + flag, required=True)
     for flag in ('group', 'response', 'aggregation'):
         p.add_argument('--' + flag)
+    p.add_argument('--expected-commit', required=True)
     args = p.parse_args()
     try:
         _generate, plugin, index_path, _snapshot, out, cache = ai.authorized(args)
-        inputs = ai.json_file(plugin._inside(args.input, cache))
-        from _yuanwei_viewer.plugin_privacy import plugin_index
-        index = plugin_index(ai.json_file(index_path))
-        if inputs.get('index') != index or inputs.get('inputDigest') != ai.digest({k: v for k, v in inputs.items() if k != 'inputDigest'}):
-            raise ValueError('Fixed group input mismatch')
+        input_path = plugin._inside(args.input, cache)
+        if input_path.parent != index_path.parent:
+            raise ValueError('Fixed group input directory mismatch')
+        inputs = ai.json_file(input_path)
+        # Host authorized index path pins the commit independently of the receipt.
+        from owned_inputs import read_input_index
+        index = read_input_index(inputs, directory=index_path.parent, cache_root=cache, source_commit=args.expected_commit)
+        inputs['index'] = index
         result_path = plugin._inside(args.result, cache)
         if result_path.parent != out.parent:
             raise ValueError('Group result must be staged')

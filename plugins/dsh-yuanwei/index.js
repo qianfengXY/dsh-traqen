@@ -1,8 +1,7 @@
-import {preferenceBootstrap,decorateViewer} from './view-preferences.js';
+import {preferenceBootstrap,decorateViewArtifact} from './view-preferences.js';
 import {samePath} from './platform.js';
 import {FRONTEND_VERSION,graphDeliveryVersion,refreshNoticeScript} from './client-delivery.js';
-import { constants } from 'node:fs';
-import * as fs from 'node:fs/promises';
+import {readViewArtifact} from './view-artifact.js';
 import path from 'node:path';
 import { WorkspaceEngine, PREFIX, SafeError, routeParts } from './core.js';
 import { ModelSettings } from './models.js';
@@ -25,28 +24,57 @@ export async function readBody(req) {
 }
 export function reply(res, code, data) { const result = json(code, data); res.writeHead(result.code, result.headers); res.end(result.body); }
 
-async function graphDocument(state, head, version, prefs={}) {
+async function graphDocument(state, head, version, prefs={}, signal) {
   if (version !== null && version !== state.buildId && version !== graphDeliveryVersion(state)) return json(409, { error: '图谱版本已更新；请重新对账状态' });
   if (!state.graphPath) return json(409, { error: '图谱尚未生成' });
   if (!state.cache || !/^build-[a-zA-Z0-9-]+$/.test(state.buildId)) throw new SafeError('图谱缓存路径无效');
   const expected = path.join(state.cache, state.buildId, 'view.html');
-  if (!samePath(state.graphPath,expected) || !samePath(await fs.realpath(expected),expected)) throw new SafeError('图谱缓存路径无效');
-  const file = await fs.open(expected, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const stat = await file.stat(); if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw new SafeError('图谱缓存无效或过大');
-    // srcDoc does not inherit HTTP response headers. Embed the same offline policy.
-    let body = '';
-    if (!head) {
-      const raw = await decorateViewer(await file.readFile('utf8')); if (!/<head>/i.test(raw)) throw new SafeError('图谱文档无效');
-      body = (raw+refreshNoticeScript()).replace(/<head>/i, `<head><meta http-equiv="Content-Security-Policy" content="${CSP}">${preferenceBootstrap(prefs)}`);
-    }
-    return { code: 200, headers: { ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP + "; frame-ancestors 'self'" }, body };
-  } finally { await file.close(); }
+  if (!samePath(state.graphPath,expected)) throw new SafeError('图谱缓存路径无效');
+  let artifact;
+  try { artifact=await readViewArtifact({directory:path.dirname(expected),cacheRoot:state.cache,head,signal}); }
+  catch { throw new SafeError('图谱缓存无效或过大'); }
+  // srcDoc does not inherit HTTP response headers. Decorate only bounded shell;
+  // the verified opaque payload remains Buffer slices all the way to transport.
+  const body=head?'':await decorateViewArtifact(artifact,{signal,tail:refreshNoticeScript(),
+    headMarkup:`<meta http-equiv="Content-Security-Policy" content="${CSP}">${preferenceBootstrap(prefs)}`});
+  if(head)artifact.release();
+  return { code: 200, headers: { ...BASE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP + "; frame-ancestors 'self'" }, body };
 }
 // Business actions have exactly two admitted carriers: HTTP owner admission below,
 // and Connection.fetch's documented owner-only exact-route registry. No minted Peer.
 async function action(ctx, engine, intents, parts, request, read, models, ai) {
-  const status = async state => { await ai?.refreshProjection?.(state);return ({ ...engine.status(state), frontendVersion:FRONTEND_VERSION,...(state.buildId?{graphVersion:graphDeliveryVersion(state)}:{}), ...(ai ? { ai: await ai.status(state) } : {}), ...(state.root && typeof engine.featurePlan === 'function' ? { hasFeatureTree: (await engine.featurePlan(state)).hasFeatureTree } : {}) }); };
+  const status = async state => {
+    // Projection is advisory here only. Never let pointer presence override a
+    // failed verification, or change the published analysis on a status read.
+    let unavailable = false;
+    if (state.root) {
+      try { await ai?.refreshProjection?.(state); }
+      catch { unavailable = true; }
+    }
+    const result = { ...engine.status(state), frontendVersion: FRONTEND_VERSION,
+      ...(state.buildId ? { graphVersion: graphDeliveryVersion(state) } : {}) };
+    if (!state.root) return ai ? { ...result, ai: { state: 'idle' } } : result;
+    if (!unavailable && ai) {
+      try { result.ai = await ai.status(state); }
+      catch { result.ai = { state: 'failed', reason: '无法读取功能树生成记录，请刷新重试' }; }
+    }
+    if (!unavailable && typeof engine.featurePlan === 'function') {
+      try {
+        result.hasFeatureTree = (await engine.featurePlan(state, false, undefined, { advisory: true })).hasFeatureTree;
+        unavailable = result.hasFeatureTree === false && result.ai?.state === 'ready';
+      } catch { unavailable = true; }
+    }
+    if (unavailable) {
+      const reason = '已有功能树未通过核对，暂不可用。请刷新重试；若仍失败，请重新生成功能树。';
+      result.hasFeatureTree = false;
+      result.featureTreeUnavailable = true;
+      if (ai) result.ai = { state: 'failed', reason };
+      result.analysis = { ...result.analysis, hasFeatureTree: false, featureWarning: reason,
+        featureSummary: null, featurePendingCount: null, pendingFeatures: [], newEntryCount: null,
+        unassignedEntries: null, unassignedEntryCount: null, sourceChanged: false, projectionVersion: undefined };
+    }
+    return result;
+  };
   const workspace = ctx.workspaceRegistry.get(parts.workspaceId);
   if (!workspace) return json(404, { error: '未登记的 DSH 工作区' });
   const method = request.method, isRead = ['GET', 'HEAD'].includes(method);
@@ -80,7 +108,7 @@ async function action(ctx, engine, intents, parts, request, read, models, ai) {
     return json(200, await engine.preview(state, () => {
       if (!models) throw new SafeError('模型目录暂不可用');
       return models.effective();
-    }, new URL(request.url,'http://localhost').searchParams.get('retry')==='1'?'retry':new URL(request.url, 'http://localhost').searchParams.get('update') === '1' ? 'update' : new URL(request.url, 'http://localhost').searchParams.get('regenerate') === '1', new URL(request.url, 'http://localhost').searchParams.get('generate') !== '0'));
+    }, new URL(request.url,'http://localhost').searchParams.get('retry')==='1'?'retry':new URL(request.url, 'http://localhost').searchParams.get('update') === '1' ? 'update' : new URL(request.url, 'http://localhost').searchParams.get('regenerate') === '1', new URL(request.url, 'http://localhost').searchParams.get('generate') !== '0', new URL(request.url, 'http://localhost').searchParams.get('full') === '1'));
   }
   if (parts.file === 'analyze' && method === 'POST') {
     const body = await read();
@@ -110,11 +138,33 @@ async function action(ctx, engine, intents, parts, request, read, models, ai) {
     if (!state.root) return json(409, { error: '请先选择 Java 工程文件夹' });
     await engine.markOpened(state); return json(200, { ok: true });
   }
-  if (parts.file === 'view.html' && isRead) return graphDocument(state, method === 'HEAD', new URL(request.url, 'http://localhost').searchParams.get('version'),engine.getViewPreferences?.(state)??{});
+  if (parts.file === 'view.html' && isRead) return graphDocument(state, method === 'HEAD', new URL(request.url, 'http://localhost').searchParams.get('version'),engine.getViewPreferences?.(state)??{},request.signal);
   return json(405, { error: '不支持的操作' });
+}
+export async function sendResponseBody(res,body,head=false){
+  if(!(body instanceof ReadableStream)){res.end(head?undefined:body);return;}
+  if(head){await body.cancel();res.end();return;}
+  const reader=body.getReader();let disconnected=false;
+  const stop=()=>{disconnected=true;void reader.cancel().catch(()=>{});};
+  res.once('close',stop);res.once('error',stop);
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(disconnected||res.destroyed)throw Error('View delivery closed');if(done)break;
+      if(!res.write(value))await new Promise((resolve,reject)=>{
+        const cleanup=()=>{res.off('drain',drain);res.off('close',closed);res.off('error',failed);};
+        const drain=()=>{cleanup();resolve();},closed=()=>{cleanup();reject(Error('View delivery closed'));},failed=error=>{cleanup();reject(error);};
+        res.once('drain',drain);res.once('close',closed);res.once('error',failed);
+        if(res.destroyed||disconnected)closed();
+      });
+    }
+    res.end();
+  }finally{res.off('close',stop);res.off('error',stop);await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 export function makeHandler(ctx, engine, intents = new Map(), { ready, unavailable = () => false, models, ai } = {}) {
   return async (req, res) => {
+    const controller=new AbortController(),abort=()=>controller.abort();
+    req.once?.('aborted',abort);res.once?.('close',abort);
     try {
       const admission = await ctx.connection.admit(req);
       if ('rejection' in admission) return reply(res, admission.rejection, { error: '需要 DSH 登录' });
@@ -122,9 +172,10 @@ export function makeHandler(ctx, engine, intents = new Map(), { ready, unavailab
       await ready;
       if (unavailable()) return reply(res, 503, { error: '按图寻源缓存初始化失败或插件已卸载' });
       const parts = routeParts(req.url);
-      const result = parts ? await action(ctx, engine, intents, parts, req, () => readBody(req), models, ai) : json(404, { error: '未知的按图寻源资源' });
-      res.writeHead(result.code, result.headers); res.end(req.method === 'HEAD' ? undefined : result.body);
+      const result = parts ? await action(ctx, engine, intents, parts, {method:req.method,url:req.url,signal:controller.signal}, () => readBody(req), models, ai) : json(404, { error: '未知的按图寻源资源' });
+      res.writeHead(result.code, result.headers); await sendResponseBody(res,result.body,req.method === 'HEAD');
     } catch (error) { if (!res.headersSent) { const result = failure(error); res.writeHead(result.code, result.headers); res.end(result.body); } else res.destroy(); }
+    finally {req.off?.('aborted',abort);res.off?.('close',abort);}
   };
 }
 export function makeFetchHandler(ctx, engine, intents = new Map(), { models, ai } = {}) {
@@ -133,9 +184,10 @@ export function makeFetchHandler(ctx, engine, intents = new Map(), { models, ai 
   return async request => {
     let result;
     try {
-      const url = new URL(request.url), allowed = new Set(['workspace', 'file', 'session', 'version', 'regenerate', 'update', 'generate','retry']);
+      const url = new URL(request.url), allowed = new Set(['workspace', 'file', 'session', 'version', 'regenerate', 'update', 'generate','retry','full']);
       const id = url.searchParams.get('workspace'), file = url.searchParams.get('file');
       const validQuery = [...url.searchParams.keys()].every(k => allowed.has(k) && url.searchParams.getAll(k).length === 1) &&
+        (!url.searchParams.has('full') || file === 'analysis-preview.json' && url.searchParams.get('full') === '1' && url.searchParams.size <= 4 && [...url.searchParams.keys()].every(k=>['workspace','file','full','generate','regenerate'].includes(k))) &&
         (!url.searchParams.has('regenerate') || file === 'analysis-preview.json' && url.searchParams.get('regenerate') === '1') &&
         (!url.searchParams.has('update') || file === 'analysis-preview.json' && url.searchParams.get('update') === '1') && !(url.searchParams.has('regenerate') && url.searchParams.has('update')) &&
         (!url.searchParams.has('generate') || file === 'analysis-preview.json' && ['0', '1'].includes(url.searchParams.get('generate')) && !url.searchParams.has('regenerate') && !url.searchParams.has('update'));

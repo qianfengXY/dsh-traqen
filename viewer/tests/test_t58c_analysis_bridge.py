@@ -103,7 +103,8 @@ class T58cBridgeTests(unittest.TestCase):
         self.write('snapshot-source.json', {'version': 1, 'root': str(self.repo), 'commit': COMMIT})
         self.args = SimpleNamespace(index=str(self.directory / 'index.json'), snapshot=str(self.snapshot),
                                     out=str(self.directory / 'view.html'), cache_root=str(self.cache),
-                                    repo=str(self.repo), mode='reuse')
+                                    repo=str(self.repo), mode='reuse', expected_commit=COMMIT,
+                                    previous_commit=COMMIT)
         self.source_patch = patch.object(ai, 'strict_source', return_value=FixtureSource)
         self.source_patch.start()
         self.addCleanup(self.source_patch.stop)
@@ -120,10 +121,12 @@ class T58cBridgeTests(unittest.TestCase):
         path.write_text(json.dumps(value), encoding='utf-8')
         return path
 
-    def input(self, index=None):
-        value = {'sourceCommit': COMMIT, 'index': self.project(index or self.index),
+    def input(self):
+        from owned_inputs import index_reference, input_digest
+        value = {'schemaVersion':'0.2', 'sourceCommit': COMMIT,
+                 'indexRef':index_reference(self.directory / 'index.json', self.cache, COMMIT),
                  'documents': {'README.md': 'Fixture documentation.\n'}, 'modelInput': {'privacy': 'fixture'}}
-        value['inputDigest'] = ai.digest(value)
+        value['inputDigest'] = input_digest(value)
         return value
 
     def accepted(self, data=None):
@@ -131,10 +134,10 @@ class T58cBridgeTests(unittest.TestCase):
         directory.mkdir()
         data, inputs = data if data is not None else draft(), self.input()
         from _yuanwei_viewer.feature_verify import verify_generic_features
-        status = verify_generic_features(data, inputs['index'], str(self.repo), inputs['documents'],
+        status = verify_generic_features(data, self.project(self.index), str(self.repo), inputs['documents'],
                                          source_factory=FixtureSource)
         self.assertEqual(0, status['summary']['pending'], status)
-        for name, value in [('ai-features.json', data), ('ai-input.json', inputs),
+        for name, value in [('index.json', self.index), ('ai-features.json', data), ('ai-input.json', inputs),
                             ('ai-feature-status.json', status), ('ai-doc-lock.json', {'sections': {}})]:
             self.write(name, value, directory)
         self.write('ai-last-good.json', {'version': 1, 'root': str(self.repo),
@@ -142,7 +145,8 @@ class T58cBridgeTests(unittest.TestCase):
         return directory
 
     def payload(self):
-        return json.loads((self.directory / 'analysis-payload.json').read_text())
+        from _yuanwei_viewer.packing import unpack
+        return unpack(json.loads((self.directory / 'analysis-payload.json').read_text()))
 
     def unassigned_fixture(self):
         entry = 'http:GET /unassigned'
@@ -158,7 +162,7 @@ class T58cBridgeTests(unittest.TestCase):
 
     def run_pending_projection(self):
         argv = ['pending_projection.py', '--version', 't87-fixture']
-        for name in ('index', 'snapshot', 'out', 'cache_root', 'repo'):
+        for name in ('index', 'snapshot', 'out', 'cache_root', 'repo', 'expected_commit', 'previous_commit'):
             argv += ['--' + name.replace('_', '-'), getattr(self.args, name)]
         output = io.StringIO()
         with patch.object(sys, 'argv', argv), redirect_stdout(output):
@@ -298,33 +302,43 @@ class T58cBridgeTests(unittest.TestCase):
     def test_draft_input_digest_and_new_index_mismatch_fail_closed_with_global_issue(self):
         self.args.mode = 'draft'
         self.write('ai-features.json', draft())
-        for key, value, expected in [('inputDigest', SECRET, 'AI_INPUT_DIGEST'),
-                                     ('sourceCommit', 'b' * 40, 'AI_INPUT_MISMATCH')]:
+        # Reference/digest integrity now rejects at read_input_index, before the
+        # semantic verifier; the public envelope deliberately uses DRAFT_JSON.
+        for key, value in [('inputDigest', SECRET), ('sourceCommit', 'b' * 40)]:
             with self.subTest(key=key):
                 inputs = self.input()
                 inputs[key] = value
                 self.write('ai-input.json', inputs)
-                report = analysis.verify(self.args)
+                before = (self.directory / 'ai-input.json').read_bytes()
+                with patch.object(ai, 'draft_status', side_effect=AssertionError('Invalid input reached semantic verification')):
+                    report = analysis.verify(self.args)
+                self.assertEqual(before, (self.directory / 'ai-input.json').read_bytes())
                 self.assertFalse(report['ok'])
                 self.assertEqual(None, report['issues'][0]['featureId'])
-                self.assertEqual(expected, report['issues'][0]['code'])
+                self.assertEqual('DRAFT_JSON', report['issues'][0]['code'])
                 self.assertNotIn(SECRET, json.dumps(report))
                 self.assertFalse((self.directory / 'analysis-payload.json').exists())
 
     def test_new_commit_uses_content_fingerprints_for_only_affected_prose_without_model_calls(self):
         entry, data = self.unassigned_fixture()
-        self.accepted(data)
-        baseline = json.loads(json.dumps(self.index))
+        accepted = self.accepted(data)
+        old_source = accepted / 'snapshot' / JAVA
+        old_source.parent.mkdir(parents=True)
+        old_source.write_text(TEXT)
         new_commit = 'b' * 40
+        self.args.expected_commit = new_commit
         self.index['source']['commit'] = new_commit
         self.write('index.json', self.index)
         self.write('snapshot-source.json', {'version': 1, 'root': str(self.repo), 'commit': new_commit})
-        # These mocked fingerprint producers don't emit the current source-fact
-        # sidecars; provide their empty metadata, not a production fallback.
-        self.write('baseline-file-facts.json', {'files': {}})
-        self.write('file-facts.json', {'files': {}})
-        with patch.object(ai, 'strict_source', side_effect=AssertionError('projection must not pretend to be fresh AI verification')), patch.object(reuse, 'current_baseline', return_value=(baseline, self.snapshot)), patch.object(reuse, 'fingerprints', side_effect=[{FIRST: 'before', SECOND: 'same'}, {FIRST: 'after', SECOND: 'same'}]):
+        # Projection consumes validated bundles, never a producer. Mock only the
+        # validation boundary here; real v4 integrity has its dedicated suite.
+        # Current then prior: FIRST changes, SECOND remains semantically equal.
+        with patch.object(ai, 'strict_source', side_effect=AssertionError('projection must not pretend to be fresh AI verification')), patch.object(reuse, 'current_baseline', side_effect=AssertionError('projection must never launch a producer')), patch.object(reuse, 'repository_context', return_value=(self.repo, '')), patch.object(reuse, 'load_bundle', side_effect=[({FIRST: 'b'*64, SECOND: 'c'*64}, {}), ({FIRST: 'a'*64, SECOND: 'c'*64}, {})]) as bundles:
             report = analysis.verify(self.args)
+        self.assertEqual(2, bundles.call_count)
+        self.assertEqual(new_commit, bundles.call_args_list[0].kwargs['trusted_commit'])
+        self.assertEqual(COMMIT, bundles.call_args_list[1].kwargs['trusted_commit'])
+        self.assertEqual('previous-', bundles.call_args_list[1].kwargs['prefix'])
         self.assertTrue(report['ok'])
         self.assertTrue(report['hasAI'])
         self.assertEqual(3, report['pendingCount'])
@@ -443,7 +457,8 @@ class T58cBridgeTests(unittest.TestCase):
         inputs = json.loads((accepted / 'ai-input.json').read_text())
         inputs['documents']['README.md'] = SECRET
         self.write('ai-input.json', inputs, accepted)
-        with self.assertRaisesRegex(ValueError, 'accepted feature provenance mismatch'):
+        # Tampered accepted input now fails at the fixed-reference digest gate.
+        with self.assertRaisesRegex(ValueError, 'Fixed input mismatch'):
             analysis.verify(self.args)
         self.write('ai-last-good.json', {'version': 1, 'root': str(self.repo),
                    'buildId': self.directory.name, 'sourceCommit': COMMIT}, self.cache)
@@ -479,7 +494,8 @@ class T58cBridgeTests(unittest.TestCase):
         self.index['nodes'][1]['methodName'] = 'noLongerResolves'
         self.write('index.json', self.index)
         with patch.object(ai, 'write_html') as write_html, patch.object(ai, 'runtime', wraps=ai.runtime):
-            result = ai.refresh_saved(self.args.index, self.args.snapshot, self.args.out, self.args.cache_root)
+            result = ai.refresh_saved(self.args.index, self.args.snapshot, self.args.out, self.args.cache_root,
+                                      trusted_repo=self.repo, trusted_commit=self.args.expected_commit)
         self.assertFalse(result['stale'])
         self.assertEqual(1, write_html.call_count)
         status = json.loads((self.directory / 'ai-feature-status.json').read_text())

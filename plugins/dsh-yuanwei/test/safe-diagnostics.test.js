@@ -32,7 +32,8 @@ test('canonical Python marker is parsed with only a frozen exact schema', () => 
 
 test('every fixed phase and code has a readable static Chinese message', () => {
   assert.equal(DIAGNOSTIC_PHASES.length, 8);
-  assert.equal(DIAGNOSTIC_CODES.length, 10);
+  assert.equal(DIAGNOSTIC_CODES.length, 11);
+  assert.match(diagnosticMessage(marker('CODE_VERIFY', 'CODE_INDEX_TOO_LARGE')), /256 MiB/);
   for (const phase of DIAGNOSTIC_PHASES) {
     for (const code of DIAGNOSTIC_CODES) {
       const text = marker(phase, code);

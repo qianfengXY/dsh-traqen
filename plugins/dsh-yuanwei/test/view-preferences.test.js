@@ -26,5 +26,5 @@ test('T72 host bootstrap is script-safe and only exposes bounded presentation ke
 test('T72 decorator never changes embedded payload or cached file data',async()=>{
  const payload='<script id="traqen-data" type="application/json">{"source":"()=>localStorage"}</script>';
  const raw='<html><head></head><body><script id="traqen-design-kit-js">old</script>'+payload+'<script>  let t52Ready=false,t52PendingRestore=null;const get=()=>localStorage;</script></body></html>';
- const result=await decorateViewer(raw);assert(result.includes(payload));assert(result.includes("version:'1.23.2'"));assert(result.includes('()=>globalThis.TraqenPrefs.storage'));assert(result.includes('window.__traqenPrefsDocument=t52DocumentId'));assert(raw.includes('>old</script>'));
+ const result=await decorateViewer(raw,p=>fs.readFile(new URL('../../../viewer/'+p,import.meta.url),'utf8'));assert(result.includes(payload));assert(result.includes("version:'1.23.2'"));assert(result.includes('()=>globalThis.TraqenPrefs.storage'));assert(result.includes('window.__traqenPrefsDocument=t52DocumentId'));assert(raw.includes('>old</script>'));
 });

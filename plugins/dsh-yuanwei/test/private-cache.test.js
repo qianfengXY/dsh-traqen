@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {ensurePrivateDirectory,assertPrivateFile} from '../private-cache.js';
+import {ensurePrivateDirectory,assertPrivateFile,assertNoReparseTree} from '../private-cache.js';
 
 async function fixture(t){
  const parent=await fs.realpath(os.tmpdir());
@@ -29,6 +29,30 @@ test('private-file verification rejects broader permissions rather than skipping
   execFileSync(path.win32.join(process.env.SystemRoot,'System32','icacls.exe'),[file,'/grant','*S-1-1-0:(R)'],{windowsHide:true,stdio:'pipe'});
  }else await fs.chmod(file,0o644);
  assert.throws(()=>assertPrivateFile(file),/Private cache/);
+});
+test('native tree request is bounded to a strict owned subtree',async t=>{
+ const {root,directory}=await fixture(t);
+ assert.throws(()=>assertNoReparseTree(root,root),/Private cache subtree/);
+ assert.throws(()=>assertNoReparseTree(directory,root),/Private cache subtree/);
+});
+test('simulated Windows tree audit dispatches one read-only native request',async()=>{
+ const source=await fs.readFile(new URL('../private-cache.js',import.meta.url),'utf8');
+ const body=source.slice(source.indexOf('export function assertNoReparseTree'),source.indexOf('export function assertPrivateFile')).replace('export function','function');
+ const calls=[];
+ const check=new Function('path','process','windowsAcl',body+';return assertNoReparseTree;')(path.win32,{platform:'win32'},(...args)=>calls.push(args));
+ assert.equal(check('C:\\cache','C:\\cache\\build\\snapshot'),true);
+ assert.deepEqual(calls,[['verify-directory-tree','C:\\cache',{directory:'C:\\cache\\build\\snapshot'},undefined]]);
+ assert.throws(()=>check('C:\\cache','D:\\outside'),/Private cache subtree/);assert.equal(calls.length,1);
+});
+test('simulated Windows native timeout only tightens and emits fixed budget codes',async()=>{
+ const source=await fs.readFile(new URL('../private-cache.js',import.meta.url),'utf8');
+ const body=source.slice(source.indexOf('function windowsAcl('),source.indexOf('export function ensurePrivateDirectory')).replace(/const helper=fileURLToPath\([^;]+;/,'const helper="fixture-helper";');
+ const calls=[];let result={status:0,stdout:'private-cache-ok'};
+ const run=new Function('windowsEnvironment','windowsPython','spawnSync',body+';return windowsAcl;')(()=>({env:{},directory:'system32'}),()=>({command:'fixture-python',args:[]}),(_command,_args,options)=>{calls.push(options);return result;});
+ run('verify-file','fixture',{},99999);assert.equal(calls.at(-1).timeout,20000);
+ run('verify-file','fixture',{},7);assert.ok(calls.at(-1).timeout>0&&calls.at(-1).timeout<=7);
+ result={status:null,error:{code:'ETIMEDOUT'}};assert.throws(()=>run('verify-file','fixture',{},7),{code:'CODE_ASSETS_BUDGET_ELAPSED'});
+ result={status:1,stderr:'private-cache-budget-entries'};assert.throws(()=>run('verify-directory-tree','fixture',{},7),{code:'CODE_ASSETS_BUDGET_ENTRIES'});
 });
 test('private cache checks retain symbolic-link and hard-link rejection',async t=>{
  const {root,directory}=await fixture(t);ensurePrivateDirectory(directory);

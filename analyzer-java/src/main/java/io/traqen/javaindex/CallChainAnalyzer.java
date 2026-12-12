@@ -89,12 +89,14 @@ public final class CallChainAnalyzer {
                         emitted.put(method.id, method.ast);
                     return new ConfigLinkage.Source(t.name, t.file, t.ast, emitted);
                 }).toList();
+        ProgressEvents.stage("config-linking", "running");
         Map<String, Object> linked = ConfigLinkage.enrich(complete.document(), sources, configs,
                 (owner, field, getter) -> {
                     TypeInfo info = analyzer.types.get(owner);
                     return info != null && generatedAccessor(info.ast, field, getter)
                             && analyzer.accessorOptions(info, field).isPresent();
                 });
+        ProgressEvents.stage("config-linking", "done");
         // Documentation is syntax-only and runs after all production/test/config analysis.
         ApiDocExtractor.enrich(linked, analyzer.types.values().stream()
                 .filter(t -> !t.testSource && !t.duplicate && t.anonymous == null)
@@ -104,8 +106,14 @@ public final class CallChainAnalyzer {
         // Defaults are an additive syntax-only pass after every historical resolver/cache user.
         if (!noConfigValues) ConfigDefaults.enrich(linked, sources);
         // T47 is deliberately last: proof/classification must not perturb historical inference.
+        ProgressEvents.stage("unresolved-classification", "running");
         analyzer.unresolvedCalls(linked);
+        ProgressEvents.stage("unresolved-classification", "done");
+        ProgressEvents.stage("noise-classification", "running");
         analyzer.classifyNoise(linked);
+        ProgressEvents.stage("noise-classification", "done");
+        analyzer.releaseResolutionScratch();
+        ProgressEvents.stage("syntax-postpasses", "running");
         // T60 is a syntax-only post-pass: never perturb historical solver/cache traversal.
         Map<String, DataOperationAdapter.Source> persistenceSources = new TreeMap<>();
         for (TypeInfo type : analyzer.types.values()) if (!type.testSource && !type.duplicate && type.anonymous == null)
@@ -119,6 +127,7 @@ public final class CallChainAnalyzer {
         Set<String> uncertainTypes = new HashSet<>();
         for (TypeInfo type : analyzer.types.values()) if (type.duplicate) uncertainTypes.add(type.name);
         ProjectBoundaryDiagnostics.controllers(linked, persistenceSources, uncertainTypes);
+        ProgressEvents.stage("syntax-postpasses", "done");
         PhaseTimings.add("global_enrichment_ms", enrichmentStart);
         return new AnalysisResult(linked, complete.metrics(), List.copyOf(analyzer.classificationProofs));
     }
@@ -126,6 +135,14 @@ public final class CallChainAnalyzer {
     private static final String BASE_MAPPER = "com.baomidou.mybatisplus.core.mapper.BaseMapper";
     private static final String TABLE_NAME = "com.baomidou.mybatisplus.annotation.TableName";
     private static final int MAX_MODELED_EXPRESSION_DEPTH = 128;
+    private static final int MAX_ANCESTOR_NAME_CACHE_TYPES = 8192;
+    private static final int MAX_ANCESTOR_NAMES_PER_TYPE = 64;
+    private static final int MAX_ANCESTOR_NAME_CACHE_CHARACTERS = 4 * 1024 * 1024;
+    private static final int MAX_MAPPER_ENTITY_CACHE_ENTRIES = 8192;
+    private static final int MAX_MAPPER_ENTITY_CACHE_CHARACTERS = 4 * 1024 * 1024;
+    private static final int MAX_SOURCE_SUBTYPE_MEMO_ENTRIES = 8192;
+    private static final int MAX_SOURCE_PARENT_NAME_CACHE_ENTRIES = 32_768;
+    private static final int MAX_SOURCE_PARENT_NAME_CACHE_CHARACTERS = 4 * 1024 * 1024;
     private static final Set<String> SQL_ANNOTATIONS = Set.of("Select", "Insert", "Update", "Delete",
             "SelectProvider", "InsertProvider", "UpdateProvider", "DeleteProvider");
     private Path root;
@@ -159,9 +176,42 @@ public final class CallChainAnalyzer {
     private final Set<String> invalidSymbolIds = new HashSet<>();
     private final Map<String, Optional<MapperInfo>> mapperCache = new HashMap<>();
     private final Set<String> mapperDiagnosed = new HashSet<>();
+    // Complete successful ancestry names only; never retain resolver objects or failed lookups.
+    private final Map<TypeInfo, Set<String>> implementationAncestorNames = new IdentityHashMap<>();
+    private int implementationAncestorNameCharacters;
+    private final Map<com.github.javaparser.ast.type.ClassOrInterfaceType, String> sourceParentNames = new IdentityHashMap<>();
+    private int sourceParentNameCharacters;
+    private final Map<TypeInfo, Boolean> sourceSubtypeMemo = new IdentityHashMap<>();
+    private String sourceSubtypeMemoTarget;
+    private long implementationCandidateVisits, implementationAncestorAttempts, implementationAncestorFailures;
+    private long implementationAncestorNegativeHits, sourceSubtypeMemoHits;
+    private final Map<TypeInfo, String> mapperEntityNames = new IdentityHashMap<>();
+    private int mapperEntityNameCharacters;
+    private long mapperEntityAttempts, mapperEntityCacheHits, mapperEntityFailures;
     private final Map<Expression, Optional<ResolvedType>> expressionTypes = new IdentityHashMap<>();
     private final Set<Expression> expressionsInProgress = Collections.newSetFromMap(new IdentityHashMap<>());
     private long totalCalls, resolvedCalls, lombokAccessorCalls, unresolvedCalls;
+
+    /** After classification, only types/root and the serialized document/proofs feed later passes. */
+    private void releaseResolutionScratch() {
+        expressionTypes.clear(); expressionsInProgress.clear();
+        noiseTypes.clear(); noisePending.clear();
+        anonymousTypes.clear(); anonymousNames.clear(); anonymousLocations.clear();
+        locations.clear(); oldIds.clear(); sourceFiles.clear();
+        modeledLogCalls.clear(); lombokSettings.clear(); accessorOptionsCache.clear(); unsupportedAccessors.clear();
+        queue.clear(); anonymousPending.clear(); visited.clear(); checkedSignatures.clear(); invalidSymbolIds.clear();
+        mapperCache.clear(); mapperDiagnosed.clear();
+        implementationAncestorNames.clear(); implementationAncestorNameCharacters = 0;
+        sourceParentNames.clear(); sourceParentNameCharacters = 0;
+        clearSourceSubtypeMemo(); clearMapperEntityNames();
+        // run/withTests serialize into separate lists/maps. Clear only these owned outer
+        // containers, never shared node/diagnostic/evidence payload maps or Edge contents.
+        nodes.clear(); edges.clear(); diagnostics.clear();
+        noiseBuilderModel = null; lombokBuilderModel = null; lombokLogModel = null;
+        overloadIndependentMapperAccess = null; mockOrigins = null;
+        // Keep types (including their ASTs), root, classificationProofs and solver/configuration.
+        // This is not a global JavaParser cache reset or a claim that all ASTs become collectible.
+    }
 
     private AnalysisResult run(Path repoRoot, List<String> suppliedRoots, List<Path> jars,
                                Map<String, Object> input, FrameworkRules rules) throws IOException {
@@ -196,7 +246,8 @@ public final class CallChainAnalyzer {
         solver.add(new ReflectionTypeSolver(true)); // JDK only; never the analyzer's own application classpath.
         ParserConfiguration config = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
                 .setCharacterEncoding(StandardCharsets.UTF_8).setSymbolResolver(new JavaSymbolSolver(solver));
-        for (String dir : sourceRoots) solver.add(new JavaParserTypeSolver(root.resolve(dir), config));
+        SourceAstCache sourceAsts = new SourceAstCache();
+        for (String dir : sourceRoots) solver.add(sourceAsts.solver(root.resolve(dir), config));
         for (Path jar : new TreeSet<>(jars)) solver.add(new JarTypeSolver(jar.toString()));
         if (frameworkInference) frameworkModels = FrameworkInference.install(solver);
         JavaParser parser = new JavaParser(config);
@@ -215,7 +266,9 @@ public final class CallChainAnalyzer {
                 }
                 continue;
             }
-            CompilationUnit cu = result.getResult().orElseThrow();
+            // Keep the fresh parse validation. Framework model installation may already
+            // have warmed an identical CU; reuse that canonical object only after validation.
+            CompilationUnit cu = sourceAsts.pin(file, result.getResult().orElseThrow());
             ProgressEvents.parsed(file,cu);
             String pkg = cu.getPackageDeclaration().map(p -> p.getNameAsString() + ".").orElse("");
             for (TypeDeclaration<?> type : cu.getTypes()) indexType(type, pkg + type.getNameAsString(), relative(file));
@@ -315,6 +368,13 @@ public final class CallChainAnalyzer {
             "org.junit.jupiter.params.ParameterizedTest", "org.junit.jupiter.api.RepeatedTest");
 
     private AnalysisResult withTests(TestSources.Inputs inputs, AnalysisResult production) throws IOException {
+        // Test registration changes the solver universe; production negatives cannot cross it.
+        implementationAncestorNames.clear();
+        implementationAncestorNameCharacters = 0;
+        sourceParentNames.clear();
+        sourceParentNameCharacters = 0;
+        clearSourceSubtypeMemo();
+        clearMapperEntityNames();
         // Snapshot serialized values, not mutable Edge objects. Enrichment may expose additional
         // overloads, but must never downgrade or otherwise rewrite the existing production graph.
         SortedMap<String, Map<String, Object>> frozenNodes = new TreeMap<>();
@@ -486,6 +546,8 @@ public final class CallChainAnalyzer {
         indexType(declaration, name, file, false);
     }
     private void indexType(TypeDeclaration<?> declaration, String name, String file, boolean testSource) {
+        clearSourceSubtypeMemo();
+        clearMapperEntityNames();
         if (testSource && types.containsKey(name)) {
             if (types.get(name).testSource) for (TypeInfo existing : types.values())
                 if (existing.name.equals(name) || existing.name.startsWith(name + ".")) existing.duplicate = true;
@@ -660,6 +722,7 @@ public final class CallChainAnalyzer {
                 resolved = validateGetterReferences(caller, call, resolved);
             }
             catch (RuntimeException | StackOverflowError original) {
+                if (original instanceof GenericOverloadUnresolved) throw original;
                 Optional<MethodUsage> assisted = resolveWithAccessorTypes(caller, call, 0);
                 if (assisted.isPresent()) resolved = assisted.get().getDeclaration();
                 else {
@@ -687,11 +750,66 @@ public final class CallChainAnalyzer {
     }
     /** No counters or AST edits: later adapters must observe the same validated declaration. */
     private ResolvedMethodDeclaration validatedCallDeclaration(MethodInfo caller, MethodCallExpr call) {
-        ResolvedMethodDeclaration declaration = call.resolve();
+        ResolvedMethodDeclaration declaration = validateGenericOverloads(caller, call, call.resolve());
         if (!invalidPrimitiveSelection(caller, call, declaration)) return declaration;
         return resolveWithAccessorTypes(caller, call, 0).map(MethodUsage::getDeclaration)
                 .orElseThrow(() -> new com.github.javaparser.resolution.UnsolvedSymbolException(
                         "Primitive argument is incompatible with the receiver-bound formal parameter"));
+    }
+
+    private static final class GenericOverloadUnresolved extends RuntimeException {
+        GenericOverloadUnresolved() { super("Ambiguous or unproven method-generic overload bounds"); }
+    }
+
+    /** JavaParser can choose between send(T extends A) and send(T extends B) in
+     * HashSet order. For this direct method-variable overload family, prove all
+     * upper bounds against the actual arguments instead of trusting that choice.
+     * Unknown applicability and ties are diagnostics, never arbitrary call edges. */
+    private ResolvedMethodDeclaration validateGenericOverloads(MethodInfo caller, MethodCallExpr call,
+                                                               ResolvedMethodDeclaration selected) {
+        if (selected.getTypeParameters().isEmpty() || selected.hasVariadicParameter()) return selected;
+        TypeInfo owner = types.get(selected.declaringType().getQualifiedName());
+        if (owner == null || owner.duplicate) return selected;
+        List<ResolvedMethodDeclaration> family = new ArrayList<>();
+        for (MethodInfo method : owner.methods) {
+            if (!method.ast.getNameAsString().equals(selected.getName())
+                    || method.ast.getParameters().size() != call.getArguments().size()
+                    || method.ast.getTypeParameters().isEmpty()) continue;
+            ResolvedMethodDeclaration candidate;
+            try { candidate = method.ast.resolve(); }
+            catch (RuntimeException | StackOverflowError unavailable) { return selected; }
+            if (candidate.hasVariadicParameter()) continue;
+            boolean direct = false, supported = true;
+            for (int i = 0; i < candidate.getNumberOfParams(); i++) {
+                ResolvedType formal = candidate.getParam(i).getType();
+                if (formal.isTypeVariable() && candidate.getTypeParameters().stream()
+                        .anyMatch(t -> t.getName().equals(formal.asTypeVariable().asTypeParameter().getName()))) direct = true;
+                else if (!concreteParameter(formal)) supported = false;
+            }
+            if (direct && supported) family.add(candidate);
+        }
+        if (family.size() < 2 || family.stream().noneMatch(m -> m.toAst().equals(selected.toAst()))) return selected;
+        List<ResolvedType> arguments = new ArrayList<>();
+        for (var argument : call.getArguments()) arguments.add(expressionType(caller, argument, 0)
+                .orElseThrow(GenericOverloadUnresolved::new));
+        List<ResolvedMethodDeclaration> applicable = new ArrayList<>();
+        try {
+            for (ResolvedMethodDeclaration candidate : family) {
+                boolean matches = true;
+                for (int i = 0; i < arguments.size(); i++) {
+                    ResolvedType formal = candidate.getParam(i).getType(), actual = boxedType(arguments.get(i));
+                    if (formal.isTypeVariable()) {
+                        for (var bound : formal.asTypeVariable().asTypeParameter().getBounds()) {
+                            if (!bound.isExtends()) throw new GenericOverloadUnresolved();
+                            if (!bound.getType().isAssignableBy(actual)) matches = false;
+                        }
+                    } else if (!formal.isAssignableBy(actual)) matches = false;
+                }
+                if (matches) applicable.add(candidate);
+            }
+        } catch (RuntimeException | StackOverflowError unknown) { throw new GenericOverloadUnresolved(); }
+        if (applicable.size() != 1) throw new GenericOverloadUnresolved();
+        return applicable.get(0);
     }
 
     /** Reject a solver result only when a concrete receiver binding proves it impossible.
@@ -877,13 +995,32 @@ public final class CallChainAnalyzer {
         boolean incomplete = false;
         for (TypeInfo candidate : types.values()) {
             if (candidate.testSource || !candidate.isConcrete()) continue;
-            boolean knownRelated = sourceSubtype(candidate, method.type.name, new HashSet<>());
+            implementationCandidateVisits++;
+            if (implementationCandidateVisits % 128 == 0) reportImplementationMetrics();
+            boolean knownRelated = sourceSubtype(candidate, method.type.name);
             if (candidate.duplicate) { if (knownRelated) incomplete = true; continue; }
+            Set<String> ancestorNames = implementationAncestorNames.get(candidate);
+            if (ancestorNames != null && !ancestorNames.contains(method.type.name)) {
+                implementationAncestorNegativeHits++;
+                if (knownRelated) incomplete = true;
+                continue;
+            }
             try {
                 ResolvedReferenceTypeDeclaration concrete = candidate.resolve();
-                Optional<ResolvedReferenceType> ancestor = concrete.getAllAncestors().stream()
+                List<ResolvedReferenceType> ancestors;
+                implementationAncestorAttempts++;
+                try { ancestors = concrete.getAllAncestors(); }
+                catch (RuntimeException | StackOverflowError failure) {
+                    implementationAncestorFailures++;
+                    throw failure;
+                }
+                Optional<ResolvedReferenceType> ancestor = ancestors.stream()
                         .filter(a -> a.getQualifiedName().equals(method.type.name)).findFirst();
-                if (ancestor.isEmpty()) { if (knownRelated) incomplete = true; continue; }
+                if (ancestor.isEmpty()) {
+                    rememberImplementationAncestorNames(candidate, ancestors);
+                    if (knownRelated) incomplete = true;
+                    continue;
+                }
                 // The interface signature is substituted in the concrete class's generic context.
                 List<MethodUsage> contracts = ancestor.get().getDeclaredMethods().stream()
                         .filter(u -> u.getName().equals(declaration.getName()) && u.getNoParams() == declaration.getNumberOfParams())
@@ -907,6 +1044,7 @@ public final class CallChainAnalyzer {
                 if (knownRelated) incomplete = true;
             }
         }
+        reportImplementationMetrics();
         if (incomplete) diagnostic("INTERFACE_IMPLEMENTATION_INCOMPLETE", "Source implementation resolution is incomplete.", method.evidence());
         if (found.isEmpty()) {
             if (method.ast.getBody().isEmpty()) diagnostic("INTERFACE_IMPLEMENTATION_MISSING", "No source implementation was resolved.", method.evidence());
@@ -922,8 +1060,75 @@ public final class CallChainAnalyzer {
             enqueue(target);
         }
     }
+    private void reportImplementationMetrics() {
+        ProgressEvents.symbolMetrics(implementationCandidateVisits, implementationAncestorAttempts,
+                implementationAncestorFailures, implementationAncestorNegativeHits, sourceSubtypeMemoHits);
+    }
+
+    /** Called only after the original findFirst exhausted ancestry without a match or exception. */
+    private void rememberImplementationAncestorNames(TypeInfo candidate, List<ResolvedReferenceType> ancestors) {
+        if (implementationAncestorNames.containsKey(candidate)
+                || implementationAncestorNames.size() >= MAX_ANCESTOR_NAME_CACHE_TYPES
+                || implementationAncestorNameCharacters >= MAX_ANCESTOR_NAME_CACHE_CHARACTERS) return;
+        try {
+            if (ancestors.size() > MAX_ANCESTOR_NAMES_PER_TYPE) return;
+            Set<String> names = new HashSet<>();
+            int characters = 0;
+            for (ResolvedReferenceType ancestor : ancestors) {
+                String name = ancestor.getQualifiedName();
+                if (name == null) return;
+                if (names.add(name)) {
+                    // Check before addition to keep even pathological name lengths overflow-safe.
+                    if (name.length() > MAX_ANCESTOR_NAME_CACHE_CHARACTERS
+                            - implementationAncestorNameCharacters - characters) return;
+                    characters += name.length();
+                }
+            }
+            implementationAncestorNames.put(candidate, Set.copyOf(names));
+            implementationAncestorNameCharacters += characters;
+        } catch (RuntimeException | StackOverflowError ignored) {
+            // Collection is optional: a failure must not change the original empty-match outcome.
+        }
+    }
+
+    /** Cache only successful parent names within a fixed solver universe, not DFS or fallback results. */
+    private String resolvedSourceParentName(com.github.javaparser.ast.type.ClassOrInterfaceType parent) {
+        String cached = sourceParentNames.get(parent);
+        if (cached != null) return cached;
+        String name = parent.resolve().asReferenceType().getQualifiedName();
+        if (name != null && sourceParentNames.size() < MAX_SOURCE_PARENT_NAME_CACHE_ENTRIES
+                && name.length() <= MAX_SOURCE_PARENT_NAME_CACHE_CHARACTERS - sourceParentNameCharacters) {
+            sourceParentNames.put(parent, name);
+            sourceParentNameCharacters += name.length();
+        }
+        return name;
+    }
+
+    private void clearSourceSubtypeMemo() {
+        sourceSubtypeMemo.clear();
+        sourceSubtypeMemoTarget = null;
+    }
+
+    // Memoize only fresh-seen roots: recursive false results depend on the current cycle path.
+    private boolean sourceSubtype(TypeInfo candidate, String target) {
+        if (!Objects.equals(sourceSubtypeMemoTarget, target)) {
+            clearSourceSubtypeMemo();
+            sourceSubtypeMemoTarget = target;
+        }
+        Boolean cached = sourceSubtypeMemo.get(candidate);
+        if (cached != null) {
+            sourceSubtypeMemoHits++;
+            return cached;
+        }
+        boolean[] resolvedPath = { true };
+        boolean related = sourceSubtype(candidate, target, new HashSet<>(), resolvedPath);
+        if (resolvedPath[0] && sourceSubtypeMemo.size() < MAX_SOURCE_SUBTYPE_MEMO_ENTRIES)
+            sourceSubtypeMemo.put(candidate, related);
+        return related;
+    }
+
     // This fallback is used only to make uncertainty MORE conservative, never to select a target.
-    private boolean sourceSubtype(TypeInfo candidate, String target, Set<String> seen) {
+    private boolean sourceSubtype(TypeInfo candidate, String target, Set<String> seen, boolean[] resolvedPath) {
         if (!seen.add(candidate.name)) return false;
         if (candidate.name.equals(target)) return true;
         List<com.github.javaparser.ast.type.ClassOrInterfaceType> parents = new ArrayList<>();
@@ -934,8 +1139,9 @@ public final class CallChainAnalyzer {
         else return false;
         for (com.github.javaparser.ast.type.ClassOrInterfaceType parent : parents) {
             String name = null;
-            try { name = parent.resolve().asReferenceType().getQualifiedName(); }
+            try { name = resolvedSourceParentName(parent); }
             catch (RuntimeException | StackOverflowError ignored) {
+                resolvedPath[0] = false;
                 String written = parent.getNameWithScope();
                 if (types.containsKey(written)) name = written;
                 else {
@@ -949,7 +1155,7 @@ public final class CallChainAnalyzer {
             }
             if (target.equals(name)) return true;
             TypeInfo next = name == null ? null : types.get(name);
-            if (next != null && sourceSubtype(next, target, seen)) return true;
+            if (next != null && sourceSubtype(next, target, seen, resolvedPath)) return true;
         }
         return false;
     }
@@ -1315,6 +1521,7 @@ public final class CallChainAnalyzer {
 
     private String failureReason(MethodInfo caller, MethodCallExpr call, Throwable failure) {
         String type = failure.getClass().getSimpleName();
+        if (failure instanceof GenericOverloadUnresolved) return "AMBIGUOUS_CALL";
         if (type.contains("Ambigu")) return "AMBIGUOUS_CALL";
         if (call.getScope().isPresent() && receiverType(caller, call).isEmpty()) return "RECEIVER_TYPE_UNRESOLVED";
         for (Expression arg : call.getArguments()) {
@@ -1603,7 +1810,7 @@ public final class CallChainAnalyzer {
         List<DataOperationAdapter.Access> result = new ArrayList<>();
         Map<String, MethodInfo> methods = new HashMap<>();
         for (TypeInfo type : types.values()) for (MethodInfo method : type.methods) if (method.id != null) methods.put(method.id, method);
-        List<Map<String, Object>> oldDiagnostics = maps(document.get("diagnostics"));
+        Set<Object> overloadIndependentSites = overloadIndependentEvidence(maps(document.get("diagnostics")));
         for (Map<String, Object> relation : maps(document.get("edges"))) if ("accesses".equals(relation.get("kind"))) {
             MethodInfo caller = methods.get(relation.get("from"));
             if (caller == null) continue;
@@ -1619,8 +1826,7 @@ public final class CallChainAnalyzer {
                 if (source == null) continue;
                 Optional<MapperInfo> mapper = mapper(source);
                 if (mapper.isEmpty() || !("table:" + mapper.get().table()).equals(relation.get("to"))) continue;
-                boolean unresolved = oldDiagnostics.stream().anyMatch(d -> "CALL_UNRESOLVED".equals(d.get("code"))
-                        && at.equals(d.get("evidence")) && String.valueOf(d.get("message")).contains("overload_independent"));
+                boolean unresolved = overloadIndependentSites.contains(at);
                 ResolvedMethodDeclaration declaration = null;
                 if (!unresolved) try {
                     try { declaration = call.resolve(); }
@@ -1636,15 +1842,40 @@ public final class CallChainAnalyzer {
         }
         return result;
     }
+    private void clearMapperEntityNames() {
+        mapperEntityNames.clear();
+        mapperEntityNameCharacters = 0;
+    }
+    private void reportMapperMetrics() {
+        ProgressEvents.mapperMetrics(mapperEntityAttempts, mapperEntityCacheHits, mapperEntityFailures);
+    }
     private String mapperEntity(TypeInfo type) {
         if (type == null) return "";
+        String cached = mapperEntityNames.get(type);
+        if (cached != null) {
+            mapperEntityCacheHits++;
+            if ((mapperEntityAttempts + mapperEntityCacheHits) % 128 == 0) reportMapperMetrics();
+            return cached;
+        }
+        mapperEntityAttempts++;
         try {
             SortedSet<String> names = new TreeSet<>();
             for (ResolvedReferenceType base : type.resolve().getAllAncestors()) if (base.getQualifiedName().equals(BASE_MAPPER))
                 for (ResolvedType parameter : base.typeParametersValues()) if (parameter.isReferenceType()) names.add(parameter.asReferenceType().getQualifiedName());
-            if (names.size() == 1) return names.first();
-        } catch (RuntimeException | StackOverflowError ignored) { }
-        return "";
+            // Publish only after the entire original traversal, including generic reads, succeeds.
+            String result = names.size() == 1 ? names.first() : "";
+            if (mapperEntityNames.size() < MAX_MAPPER_ENTITY_CACHE_ENTRIES
+                    && result.length() <= MAX_MAPPER_ENTITY_CACHE_CHARACTERS - mapperEntityNameCharacters) {
+                mapperEntityNames.put(type, result);
+                mapperEntityNameCharacters += result.length();
+            }
+            return result;
+        } catch (RuntimeException | StackOverflowError ignored) {
+            mapperEntityFailures++;
+            return "";
+        } finally {
+            reportMapperMetrics();
+        }
     }
 
     private void serviceOperations(Map<String,Object> document,List<String> roots) {
@@ -1682,6 +1913,7 @@ public final class CallChainAnalyzer {
         // Reuse original serialized maps, including mocked=true/false exercises variants.
         Map<String, Map<String, Object>> originalEdges = new TreeMap<>();
         for (Map<String, Object> value : maps(document.get("edges"))) originalEdges.put(edgeKey(value), value);
+        Map<Object, List<String>> accessesByFrom = originalAccessesByFrom(originalEdges);
         Set<String> removed = new HashSet<>();
         Map<String, List<Map<String, Object>>> declaredFacts = new TreeMap<>();
         for (DataOperationAdapter.Access access : dataAccesses(document)) {
@@ -1715,6 +1947,7 @@ public final class CallChainAnalyzer {
             node.put("dataOperation", fact);
         }
         List<Map<String, Object>> outputDiagnostics = new ArrayList<>(maps(document.get("diagnostics")));
+        Set<Object> analyzedSqlEvidence = new HashSet<>();
         for (TypeInfo type : types.values()) if (sources.containsKey(type.name) && type.isInterface())
             for (MethodInfo method : type.methods) if (method.id != null && outputNodes.containsKey(method.id)) {
                 var parsed = adapter.declaredSql(context, sources.get(type.name), method.ast);
@@ -1724,12 +1957,12 @@ public final class CallChainAnalyzer {
                 outputNodes.get(method.id).put("dataOperation", fact);
                 String table = (String) fact.get("table");
                 outputNodes.putIfAbsent(table, object("id", table, "kind", "table", "name", table.substring(6), "evidence", fact.get("evidence")));
-                for (var old : originalEdges.entrySet()) if (old.getValue().get("from").equals(method.id)
-                        && old.getValue().get("kind").equals("accesses")) removed.add(old.getKey());
+                removed.addAll(accessesByFrom.getOrDefault(method.id, List.of()));
                 dataEdge(outputEdges, method.id, table, "accesses", "certain", map(fact.get("evidence")), (String) fact.get("operation"), List.of());
                 Object sqlAt = map(fact.get("sqlSource")).get("evidence");
-                outputDiagnostics.removeIf(d -> "SQL_NOT_ANALYZED".equals(d.get("code")) && sqlAt.equals(d.get("evidence")));
+                collectAnalyzedSqlEvidence(outputDiagnostics, analyzedSqlEvidence, sqlAt);
             }
+        removeAnalyzedSqlDiagnostics(outputDiagnostics, analyzedSqlEvidence);
         // An emitted mapper symbol can have no historical outgoing access (for example an
         // unresolved wrapper overload). Enrich that symbol only: never extend the old graph boundary.
         for (TypeInfo type : types.values()) if (sources.containsKey(type.name) && type.isInterface()) {
@@ -1738,7 +1971,7 @@ public final class CallChainAnalyzer {
             for (MethodInfo method : type.methods) if (method.id != null && outputNodes.containsKey(method.id)
                     && !outputNodes.get(method.id).containsKey("dataOperation")) {
                 // Leave annotation/provider failures to the original access-based fallback below.
-                boolean oldAccess = originalEdges.values().stream().anyMatch(edge -> method.id.equals(edge.get("from")) && "accesses".equals(edge.get("kind")));
+                boolean oldAccess = accessesByFrom.containsKey(method.id);
                 if (oldAccess) continue;
                 adapter.declaration(context, sources.get(type.name), method.ast, mapperEntity(type), "table:" + mapper.get().table())
                         .ifPresent(fact -> outputNodes.get(method.id).put("dataOperation", fact));
@@ -1756,17 +1989,59 @@ public final class CallChainAnalyzer {
                     "entity", entity, "conditions", List.of(), "conditionsComplete", false, "style", "annotation-sql",
                     "evidence", relation.get("evidence"), "unresolved", List.of("Mapper statement cannot be statically analyzed")));
         }
-        List<Map<String, Object>> relations = new ArrayList<>();
-        for (var entry : originalEdges.entrySet()) if (!removed.contains(entry.getKey())) relations.add(entry.getValue());
-        for (var entry : outputEdges.entrySet()) if (!entry.getValue().evidences.isEmpty()) {
-            relations.removeIf(value -> (value.get("from") + "\u0000" + value.get("to") + "\u0000" + value.get("kind")).equals(entry.getKey()));
-            relations.add(entry.getValue().json());
-        }
-        relations.sort(Comparator.comparing(CallChainAnalyzer::edgeKey));
+        List<Map<String, Object>> relations = mergeDataEdges(originalEdges, outputEdges, removed);
         document.put("nodes", new ArrayList<>(outputNodes.values()));
         document.put("edges", relations);
         document.put("diagnostics", outputDiagnostics);
     }
+    private static Set<Object> overloadIndependentEvidence(List<Map<String, Object>> diagnostics) {
+        Set<Object> sites = new HashSet<>();
+        for (Map<String, Object> diagnostic : diagnostics) if ("CALL_UNRESOLVED".equals(diagnostic.get("code"))
+                && String.valueOf(diagnostic.get("message")).contains("overload_independent")) sites.add(diagnostic.get("evidence"));
+        return sites;
+    }
+
+    private static Map<Object, List<String>> originalAccessesByFrom(Map<String, Map<String, Object>> originalEdges) {
+        Map<Object, List<String>> byFrom = new HashMap<>();
+        for (var entry : originalEdges.entrySet()) if ("accesses".equals(entry.getValue().get("kind")))
+            byFrom.computeIfAbsent(entry.getValue().get("from"), ignored -> new ArrayList<>()).add(entry.getKey());
+        return byFrom;
+    }
+
+    private static void collectAnalyzedSqlEvidence(List<Map<String, Object>> diagnostics, Set<Object> sites, Object sqlAt) {
+        if (sqlAt != null) {
+            sites.add(sqlAt);
+            return;
+        }
+        // Normal declaredSql facts have non-null evidence. Preserve the old exceptional/null
+        // behavior at this exact point instead of making null a matching evidence value.
+        removeAnalyzedSqlDiagnostics(diagnostics, sites);
+        sites.clear();
+        diagnostics.removeIf(d -> "SQL_NOT_ANALYZED".equals(d.get("code")) && sqlAt.equals(d.get("evidence")));
+    }
+
+    private static void removeAnalyzedSqlDiagnostics(List<Map<String, Object>> diagnostics, Set<Object> sites) {
+        if (!sites.isEmpty()) diagnostics.removeIf(d -> "SQL_NOT_ANALYZED".equals(d.get("code")) && sites.contains(d.get("evidence")));
+    }
+
+    private static List<Map<String, Object>> mergeDataEdges(Map<String, Map<String, Object>> originalEdges,
+                                                           Map<String, Edge> outputEdges, Set<String> removed) {
+        Set<String> replacements = new HashSet<>();
+        for (var entry : outputEdges.entrySet()) if (!entry.getValue().evidences.isEmpty()) replacements.add(entry.getKey());
+        List<Map<String, Object>> relations = new ArrayList<>();
+        for (var entry : originalEdges.entrySet()) {
+            if (removed.contains(entry.getKey())) continue;
+            Map<String, Object> value = entry.getValue();
+            String baseKey = value.get("from") + "\u0000" + value.get("to") + "\u0000" + value.get("kind");
+            if (!replacements.contains(baseKey)) relations.add(value);
+        }
+        // dataEdge keys use the Edge's final from/to/kind fields; json emits those unchanged.
+        // Thus later output entries cannot remove an earlier new edge, and may be appended once.
+        for (var entry : outputEdges.entrySet()) if (!entry.getValue().evidences.isEmpty()) relations.add(entry.getValue().json());
+        relations.sort(Comparator.comparing(CallChainAnalyzer::edgeKey));
+        return relations;
+    }
+
     private static void dataEdge(Map<String, Edge> output, String from, String to, String kind, String certainty,
                                  Map<String, Object> at, String operation, List<String> candidates) {
         String key = from + "\u0000" + to + "\u0000" + kind;
@@ -1779,12 +2054,21 @@ public final class CallChainAnalyzer {
         SortedMap<String, Map<String, Object>> output = new TreeMap<>();
         for (Map<String, Object> node : maps(document.get("nodes"))) output.put((String) node.get("id"), node);
         List<Map<String, Object>> relations = new ArrayList<>(maps(document.get("edges")));
+        Map<Object, List<Map<String, Object>>> relationsByFrom = relationsByFrom(relations);
         List<MethodInfo> methods = types.values().stream().filter(t -> !t.duplicate)
                 .flatMap(t -> t.methods.stream()).toList();
+        Map<String, List<MethodInfo>> methodsByFile = methodsByFile(methods);
         Map<MethodInfo, String> owners = new IdentityHashMap<>();
-        for (MethodInfo method : methods) for (Map<String, Object> node : output.values())
-            if (("symbol".equals(node.get("kind")) || "test".equals(node.get("kind")))
-                    && method.evidence().equals(node.get("evidence"))) owners.put(method, (String) node.get("id"));
+        // Preserve the historical last-match-wins order, without M x N evidence
+        // map allocations/comparisons. Reuse existing immutable evidence values.
+        Map<Object, String> ownerByEvidence = new HashMap<>();
+        for (Map<String, Object> node : output.values())
+            if ("symbol".equals(node.get("kind")) || "test".equals(node.get("kind")))
+                ownerByEvidence.put(node.get("evidence"), (String) node.get("id"));
+        for (MethodInfo method : methods) {
+            String owner = ownerByEvidence.get(method.evidence());
+            if (owner != null) owners.put(method, owner);
+        }
 
         // A framework declaration is shared by many entities. Bind the receiver at each call
         // site instead of incorrectly giving generic BaseMapperX<T> a single global table.
@@ -1814,7 +2098,7 @@ public final class CallChainAnalyzer {
                 Map<String, Object> at = evidence(method.file, call);
                 String from = owners.get(method), table = "table:" + mapper.get().table();
                 // Already modeled access at this exact invocation: retain it byte-for-byte.
-                if (relations.stream().anyMatch(e -> from.equals(e.get("from"))
+                if (relationsByFrom.getOrDefault(from, List.of()).stream().anyMatch(e -> from.equals(e.get("from"))
                         && (("accesses".equals(e.get("kind")) && table.equals(e.get("to")))
                         || ("calls".equals(e.get("kind")) && String.valueOf(e.get("to")).startsWith("dataop:")))
                         && edgeAt(e, at))) continue;
@@ -1825,15 +2109,14 @@ public final class CallChainAnalyzer {
                 var data = adapter.operation(context, access, false).orElseThrow();
                 output.putIfAbsent(data.id(), data.node());
                 output.putIfAbsent(table, object("id", table, "kind", "table", "name", mapper.get().table(), "evidence", mapper.get().evidence()));
-                appendRelation(relations, from, data.id(), "calls", at, null, List.of());
-                appendRelation(relations, data.id(), table, "accesses", at, operation, candidates);
+                appendRelation(relations, relationsByFrom, from, data.id(), "calls", at, null, List.of());
+                appendRelation(relations, relationsByFrom, data.id(), table, "accesses", at, operation, candidates);
             }
 
         for (Map<String, Object> diagnostic : maps(document.get("diagnostics"))) {
             if (!"CALL_UNRESOLVED".equals(diagnostic.get("code"))) continue;
             Map<String, Object> at = map(diagnostic.get("evidence"));
-            List<MethodInfo> containing = methods.stream().filter(m -> contains(m.evidence(), at))
-                    .sorted(Comparator.comparingInt(m -> m.ast.getEnd().orElseThrow().line - m.ast.getBegin().orElseThrow().line)).toList();
+            List<MethodInfo> containing = containingMethods(methodsByFile, at);
             if (containing.isEmpty()) throw new IllegalStateException("CALL_UNRESOLVED has no source method: " + at);
             MethodInfo method = containing.get(0);
             String owner = owners.get(method);
@@ -1849,16 +2132,16 @@ public final class CallChainAnalyzer {
                     .findFirst().orElse(null);
             MethodInfo target = call == null ? null : generatedTarget(method, call);
             boolean framework = call != null && frameworkCall(method, call);
-            boolean wrapper = call != null && callbackCovered(method, sourceMethod, call, relations);
+            boolean wrapper = call != null && callbackCovered(method, sourceMethod, call, relationsByFrom.getOrDefault(sourceMethod, List.of()));
             boolean library = call != null && libraryCall(method, call);
             String category = UnresolvedCallClassification.category(target != null, framework, wrapper, library);
             if (target != null && !method.type.testSource) {
                 output.putIfAbsent(target.id(), target.json());
-                appendRelation(relations, sourceMethod, target.id(), "calls", at, null, List.of());
+                appendRelation(relations, relationsByFrom, sourceMethod, target.id(), "calls", at, null, List.of());
             }
             final String generatedId = target == null ? "" : target.id();
             final String frameworkName = call == null ? "" : "#" + call.getNameAsString() + "(";
-            List<String> proofs = relations.stream().filter(e -> sourceMethod.equals(e.get("from")) && edgeAt(e, at)
+            List<String> proofs = relationsByFrom.getOrDefault(sourceMethod, List.of()).stream().filter(e -> sourceMethod.equals(e.get("from")) && edgeAt(e, at)
                     && ((target != null && generatedId.equals(e.get("to"))) || (framework &&
                         ((String.valueOf(e.get("to")).startsWith("dataop:") && String.valueOf(e.get("to")).contains(frameworkName))
                         || "accesses".equals(e.get("kind"))))))
@@ -1874,6 +2157,24 @@ public final class CallChainAnalyzer {
         }
         document.put("nodes", new ArrayList<>(output.values()));
         relations.sort(Comparator.comparing(CallChainAnalyzer::edgeKey)); document.put("edges", relations);
+    }
+
+    private static Map<String, List<MethodInfo>> methodsByFile(List<MethodInfo> methods) {
+        Map<String, List<MethodInfo>> byFile = new HashMap<>();
+        for (MethodInfo method : methods) byFile.computeIfAbsent(method.file, ignored -> new ArrayList<>()).add(method);
+        return byFile;
+    }
+
+    private static List<MethodInfo> containingMethods(Map<String, List<MethodInfo>> byFile, Map<String, Object> at) {
+        return byFile.getOrDefault(at.get("file"), List.of()).stream().filter(m -> contains(m.evidence(), at))
+                .sorted(Comparator.comparingInt(m -> m.ast.getEnd().orElseThrow().line - m.ast.getBegin().orElseThrow().line)).toList();
+    }
+
+    private static Map<String, MethodInfo> firstMethodsById(Collection<TypeInfo> types) {
+        Map<String, MethodInfo> first = new HashMap<>();
+        for (TypeInfo type : types) for (MethodInfo method : type.methods)
+            if (method.id != null) first.putIfAbsent(method.id, method);
+        return first;
     }
 
     // T48 is proof-only, after the frozen T47 pass. Never reuse its type cache for new inference.
@@ -1896,10 +2197,11 @@ public final class CallChainAnalyzer {
             noiseBuilderModel.register(type.ast, lombokSettings.get(type.file), type.duplicate);
         Map<String, Map<String, Object>> output = new HashMap<>();
         maps(document.get("nodes")).forEach(n -> output.put(String.valueOf(n.get("id")), n));
+        Map<String, MethodInfo> firstMethodsById = firstMethodsById(types.values());
         for (Map<String, Object> diagnostic : maps(document.get("diagnostics"))) {
             if (!"CALL_UNRESOLVED".equals(diagnostic.get("code")) || !"unknown".equals(diagnostic.get("category"))) continue;
             String id = String.valueOf(diagnostic.get("sourceMethod"));
-            MethodInfo method = types.values().stream().flatMap(t -> t.methods.stream()).filter(m -> id.equals(m.id)).findFirst().orElse(null);
+            MethodInfo method = firstMethodsById.get(id);
             if (method == null) continue;
             Map<String, Object> at = map(diagnostic.get("evidence"));
             MethodCallExpr call = calls(method).stream().filter(c -> evidence(method.file, c).equals(at)
@@ -2449,21 +2751,33 @@ public final class CallChainAnalyzer {
         try { return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(List.of(edge.get("from"), edge.get("to"), edge.get("kind"))); }
         catch (java.io.IOException impossible) { throw new IllegalStateException(impossible); }
     }
-    private static void appendRelation(List<Map<String, Object>> relations, String from, String to, String kind,
+    private static Map<Object, List<Map<String, Object>>> relationsByFrom(List<Map<String, Object>> relations) {
+        Map<Object, List<Map<String, Object>>> byFrom = new HashMap<>();
+        for (Map<String, Object> relation : relations)
+            byFrom.computeIfAbsent(relation.get("from"), ignored -> new ArrayList<>(1)).add(relation);
+        return byFrom;
+    }
+
+    private static void appendRelation(List<Map<String, Object>> relations, Map<Object, List<Map<String, Object>>> byFrom,
+                                       String from, String to, String kind,
                                        Map<String, Object> at, String operation, List<String> candidates) {
-        boolean existing = relations.stream().anyMatch(e -> from.equals(e.get("from")) && to.equals(e.get("to")) && kind.equals(e.get("kind")) && edgeAt(e, at));
+        List<Map<String, Object>> bucket = byFrom.getOrDefault(from, List.of());
+        boolean existing = bucket.stream().anyMatch(e -> from.equals(e.get("from")) && to.equals(e.get("to")) && kind.equals(e.get("kind")) && edgeAt(e, at));
         if (existing) return;
         Map<String, Edge> newEdges = new TreeMap<>();
         dataEdge(newEdges, from, to, kind, "certain", at, operation, candidates);
         Map<String, Object> addition = newEdges.values().iterator().next().json();
         // Preserve an existing edge's fields and append only its additional source point.
-        Optional<Map<String, Object>> old = relations.stream().filter(e -> from.equals(e.get("from")) && to.equals(e.get("to")) && kind.equals(e.get("kind"))).findFirst();
+        Optional<Map<String, Object>> old = bucket.stream().filter(e -> from.equals(e.get("from")) && to.equals(e.get("to")) && kind.equals(e.get("kind"))).findFirst();
         if (old.isPresent()) {
             List<Map<String, Object>> points = new ArrayList<>(); points.add(map(old.get().get("evidence")));
             if (old.get().get("evidences") != null) points.addAll(maps(old.get().get("evidences")));
             points.add(at); points = new ArrayList<>(new LinkedHashSet<>(points)); points.sort(Comparator.comparing(CallChainAnalyzer::evidenceKey));
             old.get().put("evidences", points);
-        } else relations.add(addition);
+        } else {
+            relations.add(addition);
+            byFrom.computeIfAbsent(from, ignored -> new ArrayList<>(1)).add(addition);
+        }
     }
 
     private static Optional<AnnotationExpr> annotation(com.github.javaparser.ast.nodeTypes.NodeWithAnnotations<?> node, String name) {
