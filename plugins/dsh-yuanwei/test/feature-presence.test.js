@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import {setImmediate as nextTurn} from 'node:timers/promises';
+import {ensurePrivateDirectory} from '../private-cache.js';
 import {featurePresence,FEATURE_BYTES} from '../feature-presence-worker.js';
 import {createFeaturePresenceReader} from '../feature-presence.js';
 import {WorkspaceEngine} from '../analysis-engine.js';
@@ -13,7 +14,8 @@ import {makeFetchHandler,API_PATH} from '../index.js';
 
 const commit='a'.repeat(40);
 function fixture(t,repeat=10000){
-  const cache=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'t89-presence-'))),root=path.join(cache,'repo'),buildId='build-test',build=path.join(cache,buildId);
+  const cache=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'t89-presence-'))),root=path.join(cache,'repo'),buildId='build-test',build=path.join(cache,buildId);
+  ensurePrivateDirectory(cache);
   fs.mkdirSync(root);fs.mkdirSync(build);const pointer=path.join(cache,'ai-last-good.json'),features=path.join(build,'ai-features.json');
   const raw=JSON.stringify({version:1,root,sourceCommit:commit,buildId}),data=JSON.stringify({source:{indexCommit:commit},features:[{id:'f_1',text:'汉🙂'.repeat(repeat)}]});
   assert.ok(Buffer.byteLength(raw)+Buffer.byteLength(data)<1024*1024);
@@ -57,7 +59,7 @@ test('owned pointer, leaf and build directory reject links and malformed files f
     fs.writeFileSync(f.features,value);assert.throws(()=>featurePresence(f.input));
   }
   fs.writeFileSync(f.features,f.data);
-  for(const value of ['{}','null','bad',f.raw.replace(f.root,f.root+'-other'),f.raw.replace('build-test','../escape')]){
+  for(const value of ['{}','null','bad',JSON.stringify({...JSON.parse(f.raw),root:f.root+'-other'}),f.raw.replace('build-test','../escape')]){
     fs.writeFileSync(f.pointer,value);assert.throws(()=>featurePresence(f.input));
   }
 });
@@ -111,4 +113,19 @@ test('featurePlan preserves confirmation hash; only status opts into advisory lo
   const workspace={id:'registered',sessionIds:[]},ctx={workspaceRegistry:{get:()=>workspace,list:()=>[workspace]}};
   const response=await makeFetchHandler(ctx,engine)(new Request('http://local'+API_PATH+'?workspace=registered&file=status.json'));
   assert.equal(response.status,200);assert.equal((await response.json()).hasFeatureTree,true);assert.deepEqual(args[0].slice(1),[false,undefined,{advisory:true}]);
+});
+
+test('T105 real TEMP alias preserves feature digest; linked ancestors never authorize a read',t=>{
+  const f=fixture(t),alias=path.join(os.tmpdir(),path.basename(f.cache));
+  if(process.platform==='win32'){
+    assert.equal(fs.realpathSync.native(alias),f.cache);
+    if(process.env.GITHUB_ACTIONS==='true')assert.match(alias,/~\d/);
+    assert.deepEqual(featurePresence({cache:alias,root:path.join(alias,'repo')}),featurePresence(f.input));
+  }
+  const link=path.join(f.cache,'redirect');
+  fs.symlinkSync(f.cache,link,process.platform==='win32'?'junction':'dir');
+  try{
+    assert.throws(()=>featurePresence({...f.input,cache:link}));
+    assert.throws(()=>featurePresence({...f.input,root:path.join(link,'repo')}));
+  }finally{fs.unlinkSync(link);}
 });

@@ -1,3 +1,4 @@
+import {assertPrivateFile,assertNoReparseTree,ensurePrivateDirectory,checkedWindowsRoot} from '../private-cache.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -24,7 +25,8 @@ async function noLinks(file, root) {
   }
 }
 async function fixture(t) {
-  const cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'prepared-assets-'));
+  const cacheRoot = checkedWindowsRoot(await fs.mkdtemp(path.join(os.tmpdir(), 'prepared-assets-')));
+  if(process.platform==='win32')ensurePrivateDirectory(cacheRoot);
   t.after(() => fs.rm(cacheRoot, { recursive: true, force: true }));
   const source = path.join(cacheRoot, 'published'), destination = path.join(cacheRoot, 'new-build');
   await fs.mkdir(path.join(source, 'snapshot', 'src', 'nested'), { recursive: true, mode: 0o700 });
@@ -52,7 +54,7 @@ async function tree(root) {
     const stat = await fs.lstat(file, { bigint: true });
     result[relative] = { ino: stat.ino, mode: stat.mode, size: stat.size,
       mtime: stat.mtimeNs, ctime: stat.ctimeNs, nlink: stat.nlink };
-    if (stat.isDirectory()) for (const name of (await fs.readdir(file)).sort()) await walk(path.join(file, name), path.join(relative, name));
+    if (stat.isDirectory()) for (const name of (await fs.readdir(file)).sort()) await walk(path.join(file, name), path.posix.join(relative, name));
     else result[relative].bytes = await fs.readFile(file);
   }
   await walk(root, '.');
@@ -72,7 +74,8 @@ test('complete optional previous proof bundle copies independently without old r
     assert.deepEqual(await fs.readFile(target), before[name].bytes);
     const stat = await fs.stat(target, { bigint: true });
     assert.notEqual(stat.ino, before[name].ino);
-    assert.equal(stat.mode & 0o777n, 0o600n);
+    if(process.platform==='win32')assert.ok(assertPrivateFile(target));
+    else assert.equal(stat.mode & 0o777n, 0o600n);
     assert.equal(stat.nlink, 1n);
   }
   for (const name of ['previous-index.json', 'previous-snapshot']) {
@@ -105,7 +108,8 @@ test('copies all required proofs and complete Java tree, without changing publis
   assert.deepEqual(Object.keys(copied).sort(), ['.', ...PROOFS, 'snapshot', 'snapshot/src',
     'snapshot/src/Main.java', 'snapshot/src/nested', 'snapshot/src/nested/Other.java'].sort());
   for (const [name, value] of Object.entries(copied)) {
-    assert.equal(Number(value.mode & 0o777n), value.bytes ? 0o600 : 0o700);
+    if(process.platform==='win32') { if(name==='.')assert.ok(assertNoReparseTree(options.cacheRoot,options.destination)); }
+    else assert.equal(Number(value.mode & 0o777n), value.bytes ? 0o600 : 0o700);
     assert.notEqual(value.ino, before[name].ino);
     if (value.bytes) { assert.deepEqual(value.bytes, before[name].bytes); assert.equal(value.nlink, 1n); }
   }
@@ -137,12 +141,27 @@ test('directory symlink in snapshot rejects', async t => {
 
 test('nonordinary snapshot entry rejects without opening it', async t => {
   const options = await fixture(t);
+  if(process.platform==='win32'){
+    const pipe=path.join(options.source,'snapshot','pipe.txt'),original=fs.lstat;
+    await fs.writeFile(pipe,'');let observed=false;
+    t.mock.method(fs,'lstat',async (file,...args)=>{
+      const stat=await original(file,...args);
+      if(file===pipe){observed=true;stat.isFile=()=>false;}
+      return stat;
+    });
+    await rejected(options);assert.ok(observed);return;
+  }
   execFileSync('mkfifo', [path.join(options.source, 'snapshot', 'pipe.txt')]);
   await rejected(options);
 });
 
 test('foreign ownership rejects', async t => {
   const options = await fixture(t), original = fs.lstat;
+  if(process.platform==='win32'){
+    const proof=path.join(options.source,'index.json');
+    execFileSync(path.join(process.env.SystemRoot,'System32','icacls.exe'),[proof,'/grant','*S-1-1-0:(R)'],{stdio:'pipe'});
+    assert.throws(()=>assertPrivateFile(proof),/ACL/);await rejected(options);return;
+  }
   const file = path.join(options.source, 'snapshot', 'secret.properties');
   fs.lstat = async (value, ...args) => {
     const stat = await original(value, ...args);
@@ -207,7 +226,7 @@ test('leaf symlink race cannot be followed by source open', async t => {
   fs.open = async (file, flags, ...args) => {
     if (file === source && !changed) {
       changed = true;
-      assert.ok(flags & constants.O_NOFOLLOW);
+      if(constants.O_NOFOLLOW)assert.ok(flags & constants.O_NOFOLLOW);
       await fs.rename(source, source + '.original');
       await fs.symlink(source + '.original', source);
     }
@@ -295,14 +314,14 @@ async function windowsSimulation(t, { nativeCheck = () => {}, filesystem = fs } 
   options.source = path.join(options.cacheRoot, 'published');
   options.destination = path.join(options.cacheRoot, 'new-build');
   const source = await fs.readFile(new URL('../prepared-assets.js', import.meta.url), 'utf8');
-  assert.match(source, /import \{ assertPrivateFile \} from '\.\/private-cache\.js'/);
+  assert.match(source, /import \{ assertPrivateFile, checkedWindowsRoot \} from '\.\/private-cache\.js'/);
   assert.match(source, /constants\.O_NOFOLLOW \?\? 0/);
   assert.match(source, /constants\.O_NONBLOCK \?\? 0/);
-  const body = source.replace(/^import .*;\n/gm, '').replace('export async function', 'async function');
-  const stage = new Function('fs', 'constants', 'path', 'process', 'assertPrivateFile', 'samePath',
+  const body = source.replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace('export async function', 'async function');
+  const stage = new Function('fs', 'constants', 'path', 'process', 'assertPrivateFile', 'checkedWindowsRoot', 'samePath',
     body + '\nreturn stagePreparedAssets;')(filesystem,
     { ...constants, O_NOFOLLOW: undefined, O_NONBLOCK: undefined }, path,
-    { platform: 'win32' }, nativeCheck, (a, b) => path.resolve(a) === path.resolve(b));
+    { platform: 'win32' }, nativeCheck, path.resolve, (a, b) => path.resolve(a) === path.resolve(b));
   return { options, stage };
 }
 

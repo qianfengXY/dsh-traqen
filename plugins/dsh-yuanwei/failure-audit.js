@@ -2,13 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {samePath} from './platform.js';
 import {createHash,randomUUID} from 'node:crypto';
-import {ensurePrivateDirectory} from './private-cache.js';
+import {ensurePrivateDirectory,checkedWindowsRoot} from './private-cache.js';
 const ID=/^[A-Za-z0-9_-]{1,100}$/;
 const sha=value=>createHash('sha256').update(value).digest('hex');
 async function directory(target){await fs.mkdir(target,{recursive:true,mode:0o700});const s=await fs.lstat(target);if(s.isSymbolicLink()||!s.isDirectory()||!samePath(await fs.realpath(target),target))throw Error('Private audit directory required');ensurePrivateDirectory(target);}
 /** Persist provider-visible input SUMMARY and raw visible text, never provider config/headers/errors. */
 export async function saveCallAudit(state,{request,text='',finish,usage,operation,attempt=1,failureCode}){
- const base=path.resolve(state.cache),run=state.analysis?.runId??'manual';if(!ID.test(run))throw Error('Invalid audit run');
+ const base=checkedWindowsRoot(state.cache),run=state.analysis?.runId??'manual';if(!ID.test(run))throw Error('Invalid audit run');
  if(!samePath(await fs.realpath(base),base))throw Error('Audit cache links forbidden');
  const root=path.join(base,'ai-failures'),dir=path.join(root,'run-'+run);await directory(root);await directory(dir);
  const id=randomUUID(),serialized=JSON.stringify({system:request.system,messages:request.messages}),raw=String(text).slice(0,2*1024*1024);

@@ -257,7 +257,7 @@ test('copy byte reservation rejects before modifying the destination', async t =
   const h = await fixture(t); const marker = await writeCodeCheckpoint(h.directory, h.identity), target = await h.target('budget');
   const bytes = Object.values(marker.assets).filter(value => value && typeof value === 'object').reduce((sum, value) => sum + value.bytes + 1, 0) + Buffer.byteLength('class A {}') + 1;
   const source = await fs.readFile(new URL('../code-checkpoint.js', import.meta.url), 'utf8');
-  const body = source.replace(/^import[\s\S]*?;\n/gm, '').replace(/^const PACKAGE = .*;\n/m, '').replaceAll('export async function', 'async function');
+  const body = source.replaceAll('\r\n', '\n').replace(/^import[\s\S]*?;\n/gm, '').replace(/^const PACKAGE = .*;\n/m, '').replaceAll('export async function', 'async function');
   let reserved = false;
   const factory = () => { const limits = createCodeAssetsBudget(); return { ...limits, reserveBytes(count) { if (count === BigInt(bytes * 2)) { reserved = true; throw Object.assign(Error('budget'), { code: 'CODE_ASSETS_BUDGET_BYTES' }); } limits.reserveBytes(count); } }; };
   const adopt = new Function('fs', 'constants', 'path', 'randomUUID', 'equal', 'createOwnedCodeReader', 'createCodeAssetsBudget', 'codeAssetsBudgetReason', 'digestCodeRows', 'codeAssetStamp', 'PACKAGE', body + '\nreturn adoptCodeCheckpoint;')(fs, constants, path, randomUUID, equal, createOwnedCodeReader, factory, codeAssetsBudgetReason, digestCodeRows, codeAssetStamp, fileURLToPath(new URL('../', import.meta.url)));

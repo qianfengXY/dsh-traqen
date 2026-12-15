@@ -54,6 +54,37 @@ def verify_directory_tree(request, attributes, verify_file):
                     verify_file(entry.path)
 
 
+class InstallReparseError(ValueError):
+    pass
+
+
+def verify_install(request, attributes):
+    def checked(target):
+        flags = attributes(target)
+        if flags == 0xffffffff:
+            raise ValueError('Installation path unavailable')
+        if flags & 0x400:
+            raise InstallReparseError('Installation reparse point')
+        return flags
+
+    if request['action'] == 'verify-install-tree':
+        verify_directory_tree(request, checked, lambda _: None)
+        return
+    root, target = request['path'], request['file']
+    if not os.path.isabs(root) or not os.path.isabs(target) or '\0' in root + target:
+        raise ValueError('Invalid installation path')
+    relative = os.path.relpath(target, root)
+    if relative == '.' or '..' in relative.split(os.sep):
+        raise ValueError('Invalid installation file')
+    current = root
+    for part in relative.split(os.sep):
+        if not checked(current) & 0x10:
+            raise ValueError('Installation directory required')
+        current = os.path.join(current, part)
+    if checked(current) & 0x10:
+        raise ValueError('Installation file required')
+
+
 def apply_request(request):
     if os.name != 'nt' or sys.version_info < (3, 10):
         raise ValueError('Windows Python 3.10+ required')
@@ -66,6 +97,17 @@ def apply_request(request):
     kernel.LocalFree.restype = void
     kernel.GetFileAttributesW.argtypes = [W.LPCWSTR]
     kernel.GetFileAttributesW.restype = W.DWORD
+    def extended(path):
+        if not path.startswith('\\\\?\\'):
+            return ('\\\\?\\UNC\\' + path[2:]) if path.startswith('\\\\') else ('\\\\?\\' + path)
+        return path
+
+    # Installed files inherit ordinary permissions. This branch never queries
+    # ownership, opens a process token or reads/writes a DACL.
+    if request.get('action') in ('verify-install-tree', 'verify-install-file'):
+        verify_install(request, lambda target: kernel.GetFileAttributesW(extended(target)))
+        return
+
     api.OpenProcessToken.argtypes = [W.HANDLE, W.DWORD, C.POINTER(W.HANDLE)]
     api.GetTokenInformation.argtypes = [W.HANDLE, C.c_int, void, W.DWORD, C.POINTER(W.DWORD)]
     api.GetLengthSid.argtypes = [void]
@@ -112,11 +154,6 @@ def apply_request(request):
                 allowed.append(value)
         finally:
             kernel.LocalFree(pointer)
-
-    def extended(path):
-        if not path.startswith('\\\\?\\'):
-            return ('\\\\?\\UNC\\' + path[2:]) if path.startswith('\\\\') else ('\\\\?\\' + path)
-        return path
 
     def inspect(path):
         owner, dacl, descriptor = void(), void(), void()
@@ -189,6 +226,9 @@ if __name__ == '__main__':
     try:
         apply_request(json.loads(sys.stdin.buffer.read().decode('utf-8')))
         sys.stdout.write('private-cache-ok\n')
+    except InstallReparseError:
+        sys.stderr.write('install-reparse-point\n')
+        raise SystemExit(1)
     except TreeBudgetError:
         sys.stderr.write('private-cache-budget-entries\n')
         raise SystemExit(1)

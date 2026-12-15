@@ -1,3 +1,4 @@
+import {assertNoReparseTree} from '../private-cache.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -49,7 +50,7 @@ async function snapshot(root) {
     entries[relative] = { ino: stat.ino, mode: stat.mode, size: stat.size,
       mtime: stat.mtimeNs, ctime: stat.ctimeNs, nlink: stat.nlink };
     if (stat.isDirectory()) {
-      for (const name of (await fs.readdir(file)).sort()) await visit(path.join(file, name), path.join(relative, name));
+      for (const name of (await fs.readdir(file)).sort()) await visit(path.join(file, name), path.posix.join(relative, name));
     } else entries[relative].bytes = await fs.readFile(file);
   }
   await visit(root, '.');
@@ -85,7 +86,8 @@ for (const previous of [false, true]) test(`estimatePlan stages complete assets 
       'snapshot/src/Main.java', 'snapshot/src/nested', 'snapshot/src/nested/Other.java'].sort());
     for (const [name, stat] of Object.entries(staged)) {
       assert.notEqual(stat.ino, before[name].ino);
-      assert.equal(stat.mode & 0o777n, stat.bytes ? 0o600n : 0o700n);
+      if(process.platform==='win32') { if(name==='.')assert.ok(assertNoReparseTree(path.dirname(destination),destination)); }
+      else assert.equal(stat.mode & 0o777n, stat.bytes ? 0o600n : 0o700n);
       if (stat.bytes) { assert.equal(stat.nlink, 1n); assert.deepEqual(stat.bytes, before[name].bytes); }
     }
     assert.deepEqual(await snapshot(options.source), before);

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { samePath } from './platform.js';
-import { assertPrivateFileAsync, assertNoReparseTreeAsync } from './private-cache.js';
+import { assertInstallFileAsync, assertPrivateFileAsync, assertNoReparseTreeAsync } from './private-cache.js';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 
 const PACKAGE = fileURLToPath(new URL('.', import.meta.url));
@@ -106,6 +106,8 @@ async function reader(cacheRoot, privateFiles = true, limits = createCodeAssetsB
   async function checked(value, directory = false) {
     const relative = child(raw, path.resolve(value)) ?? child(root, path.resolve(value));
     if (relative === null) reject();
+    if (!privateFiles && !directory && process.platform === 'win32')
+      await assertInstallFileAsync(raw, path.join(raw, relative), limits.remainingMs());
     let target = root;
     const parts = relative ? relative.split(path.sep) : [];
     for (let i = -1; i < parts.length; i++) {
@@ -183,6 +185,7 @@ export async function currentAnalyzerIdentity(limits = createCodeAssetsBudget())
   const { value } = await owned.json(path.join(PACKAGE, 'runtime/manifest.json'));
   const jar = await owned.read(path.join(PACKAGE, 'runtime/traqen-java.jar'), undefined, false, 256 * 1024 * 1024);
   await owned.recheck();
+  if (process.platform === 'win32' && value.jarSha256?.toLowerCase() !== jar.sha256) reject();
   if (typeof value.analyzerVersion !== 'string' || !value.analyzerVersion) reject();
   limits.check();
   return { analyzerVersion: value.analyzerVersion, jarSha256: jar.sha256 };

@@ -44,8 +44,30 @@ function windowsAcl(action,target,extra={},remainingMs){
  if(remainingMs!==undefined&&result.error?.code==='ETIMEDOUT')throw Object.assign(Error('Code assets validation budget exceeded'),{code:'CODE_ASSETS_BUDGET_ELAPSED'});
  if(result.status!==0||result.stdout?.trim()!=='private-cache-ok')throw Error('Private cache ACL unavailable or rejected');
 }
+// Expand 8.3 components only after checking the supplied chain. Never use
+// realpath alone as authorization: it would erase a junction or symlink.
+export function checkedWindowsRoot(directory){
+ const raw=path.resolve(directory);
+ if(process.platform!=='win32')return raw;
+ const volume=path.parse(raw).root, parts=raw.slice(volume.length).split(path.sep).filter(Boolean);
+ function directoryId(file){
+  const s=fs.lstatSync(file,{bigint:true});
+  if(!s.isDirectory()||s.isSymbolicLink()||(Number(s.fileAttributes)&0x400))throw Error('Ordinary directory required');
+  return `${s.dev}:${s.ino}:${s.mode}:${s.uid}`;
+ }
+ let current=volume;
+ const ids=parts.map(part=>directoryId(current=path.join(current,part)));
+ const canonical=fs.realpathSync.native(raw), names=canonical.slice(volume.length).split(path.sep).filter(Boolean);
+ if(!samePath(path.parse(canonical).root,volume)||names.length!==parts.length)throw Error('Directory redirected');
+ let expanded=volume;current=volume;
+ for(const [i,part] of parts.entries()){
+  current=path.join(current,part);expanded=path.join(expanded,names[i]);
+  if(directoryId(expanded)!==ids[i]||directoryId(current)!==ids[i])throw Error('Directory changed');
+ }
+ return canonical;
+}
 export function ensurePrivateDirectory(directory){
- const target=path.resolve(directory),stat=fs.lstatSync(target);
+ const target=checkedWindowsRoot(directory),stat=fs.lstatSync(target);
  if(stat.isSymbolicLink()||!stat.isDirectory()||!samePath(fs.realpathSync(target),target))throw Error('Private cache directory required');
  if(process.platform!=='win32'){fs.chmodSync(target,0o700);return;}
  const identity=stat.dev+':'+stat.ino;
@@ -109,6 +131,10 @@ async function windowsAclAsync(action,target,extra={},remainingMs){
  const result=await executeAsync(runtime.command,[...runtime.args,'-I',helper],{cwd:directory,encoding:'utf8',windowsHide:true,timeout:timeout(20000),maxBuffer:65536,env},JSON.stringify({action,path:target,...extra}));
  if(result.stderr?.trim()==='private-cache-budget-entries')throw Object.assign(Error('Code assets validation budget exceeded'),{code:'CODE_ASSETS_BUDGET_ENTRIES'});
  if(remainingMs!==undefined&&(result.error?.code==='ETIMEDOUT'||result.error?.killed&&result.error?.code===null))throw Object.assign(Error('Code assets validation budget exceeded'),{code:'CODE_ASSETS_BUDGET_ELAPSED'});
+ if(action==='verify-install-tree'||action==='verify-install-file'){
+  if(result.stderr?.trim()==='install-reparse-point')throw Object.assign(Error('Installation reparse point'),{code:'INSTALL_REPARSE'});
+  if(result.status!==0||result.stdout?.trim()!=='private-cache-ok')throw Error('Installation attribute check failed');
+ }
  if(result.status!==0||result.stdout?.trim()!=='private-cache-ok')throw Error('Private cache ACL unavailable or rejected');
  timeout(20000);
 }
@@ -126,4 +152,13 @@ export async function assertPrivateFileAsync(file,remainingMs){
  const after=await fs.promises.lstat(file);
  if(after.isSymbolicLink()||after.nlink!==1||after.dev!==before.dev||after.ino!==before.ino)throw Error('Private cache file changed');
  return true;
+}
+
+// Separate entry points: cache callers cannot opt out of owner/DACL checks.
+export async function assertInstallTreeAsync(directory){
+ const target=path.resolve(directory);
+ if(process.platform==='win32')await windowsAclAsync('verify-install-tree',path.dirname(target),{directory:target});
+}
+export async function assertInstallFileAsync(root,file,remainingMs){
+ if(process.platform==='win32')await windowsAclAsync('verify-install-file',path.resolve(root),{file:path.resolve(file)},remainingMs);
 }

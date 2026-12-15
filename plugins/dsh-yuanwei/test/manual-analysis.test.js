@@ -41,7 +41,7 @@ async function fixture(t, overrides = {}) {
     assert.equal(state.graphPath, previous.graphPath); assert.equal(await fs.readFile(previous.graphPath, 'utf8'), 'PREVIOUS_GOOD_PAGE');
     assert.equal(await fs.readFile(path.join(state.cache, 'last-good.json'), 'utf8'), previous.pointer); assert.equal(await fs.readFile(path.join(state.cache, 'ai-last-good.json'), 'utf8'), previous.ai);
   }
-  t.after(async () => { for (const release of releases) release(); engine.dispose(); await state.task; assert.equal(await fs.realpath(directory), directory); assert.equal(path.dirname(directory), base); await fs.rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { for (const release of releases) release(); engine.dispose(); await state.task; assert.equal(await fs.realpath(directory), directory); assert.equal(path.dirname(directory), base); await fs.rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }); });
   return { engine, state, workspace, events, root, cacheRoot, commit, seed, unchanged, settle, advance: ms => { tick += ms; }, gate: () => { const gate = deferred(); releases.push(gate.resolve); return gate; } };
 }
 

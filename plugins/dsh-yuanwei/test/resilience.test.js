@@ -76,8 +76,8 @@ test('T89 build pruning keeps referenced, recent and young builds and removes re
   await fs.writeFile(path.join(cache, 'ai-last-good.json'), JSON.stringify({ buildId: 'build-ai' }), {mode:0o600});
   assert.deepEqual((await pointerBuildIds(cache)).sort(), ['build-ai', 'build-published']);
   const removed = await pruneBuilds(cache, await pointerBuildIds(cache), { now });
-  assert.deepEqual(removed.sort(), ['build-old-1', 'build-old-2', 'build-recent-1']);
-  assert.deepEqual((await fs.readdir(cache)).sort(), ['ai-last-good.json', 'build-ai', 'build-not-a-directory', 'build-published', 'build-recent-2', 'build-young', 'feature-groups-v1', 'last-good.json']);
+  assert.deepEqual(removed.sort(), process.platform==='win32' ? [] : ['build-old-1', 'build-old-2', 'build-recent-1']);
+  assert.deepEqual((await fs.readdir(cache)).sort(), [...(process.platform==='win32'?['build-old-1','build-old-2','build-recent-1']:[]), 'ai-last-good.json', 'build-ai', 'build-not-a-directory', 'build-published', 'build-recent-2', 'build-young', 'feature-groups-v1', 'last-good.json'].sort());
   assert.deepEqual(await pruneBuilds(path.join(cache, 'missing'), []), []);
 });
 
@@ -92,8 +92,9 @@ test('T89 machine lock serializes holders, rejects dead/unknown owners and honou
   assert.equal(JSON.parse(await fs.readFile(lock.file, 'utf8')).pid, process.pid);
   // A live foreign holder: the waiter reports waiting and aborts cleanly without touching the lock.
   const third = new MachineLock('/ignored-cache', { directory, pollMs: 10 }), controller = new AbortController(); waited = false;
-  const pending = third.acquire(controller.signal, () => { waited = true; });
-  await new Promise(resolve => setTimeout(resolve, 40)); controller.abort(); await assert.rejects(pending);
+  const timer = setTimeout(() => controller.abort(), 20000);
+  const pending = third.acquire(controller.signal, () => { waited = true; controller.abort(); });
+  try { await assert.rejects(pending); } finally { clearTimeout(timer); }
   assert.equal(waited, true); assert.equal(JSON.parse(await fs.readFile(lock.file, 'utf8')).pid, process.pid);
   await release(); await release(); assert.equal(fsSync.existsSync(lock.file), false);
   // An old heartbeat proves neither owner death nor absence of orphan JVMs.
@@ -159,7 +160,8 @@ test('T89 pointer links and unowned permission boundaries never degrade into an 
 });
 test('T89 runtime identity detects a JAR that no longer matches its manifest', async () => {
   const runtime = await temp(), jar = path.join(runtime, 'traqen-java.jar'); await fs.writeFile(jar, 'jar-bytes');
-  assert.deepEqual(await runtimeJarIdentity(runtime), { jarSha256: null, expected: null, ok: false, code: 'RUNTIME_JAR_IDENTITY_UNKNOWN' });
+  assert.deepEqual(await runtimeJarIdentity(runtime), { jarSha256: null, expected: null, ok: false, code: 'RUNTIME_JAR_IDENTITY_UNKNOWN',
+    message: '无法安全确认分析器文件：manifest.json 无法读取；请检查安装目录或重新运行 prepare-runtime.py 后重试' });
   await fs.writeFile(path.join(runtime, 'manifest.json'), JSON.stringify({ jarSha256: await sha256File(jar) }));
   assert.equal((await runtimeJarIdentity(runtime)).ok, true);
   await fs.appendFile(jar, 'truncated-or-modified');

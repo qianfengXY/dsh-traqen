@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import io.traqen.javaindex.WorkspacePaths.Failure;
+import static io.traqen.javaindex.WorkspacePaths.Reason.*;
 
 public final class Main {
     private Main() { }
@@ -81,7 +83,8 @@ public final class Main {
             "com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade.solveMethodAsUsage");
 
     static void printSafeFailure(Exception failure, java.io.PrintStream output) {
-        output.println(failure instanceof IOException ? "java.io.IOException" : "java.lang.IllegalArgumentException");
+        if (failure instanceof Failure pathFailure) output.println("java.io.IOException: TRAQEN_PATH_" + pathFailure.reason.name());
+        else output.println(failure instanceof IOException ? "java.io.IOException" : "java.lang.IllegalArgumentException");
         StackTraceElement[] frames = failure.getStackTrace();
         for (int i = 0; i < Math.min(frames.length, 16); i++) {
             String symbol = frames[i].getClassName() + "." + frames[i].getMethodName();
@@ -179,44 +182,43 @@ public final class Main {
         if (ruleFile != null) inputs.add(ruleFile);
         if (classpathFile != null) inputs.add(classpathFile);
         if (projectMetadata != null) inputs.add(projectMetadata.toAbsolutePath().normalize());
+        if ((reuseInput == null) != (reuseFiles == null)) throw new Failure(CHECKPOINT, "Reuse requires checkpoint and file list");
+        if ((checkpointOut != null || reuseInput != null) && (!allMethods || sources.isEmpty()))
+            throw new Failure(CHECKPOINT, "Checkpoint reuse requires all-methods source analysis");
+        if (reuseInput != null) {
+            reuseInput = checkpointInput(workspace, reuseInput);
+            reuseFiles = checkpointInput(workspace, reuseFiles);
+            inputs.add(reuseInput);
+            inputs.add(reuseFiles);
+        }
         output = validateOutput(repo, workspace, output, inputs, ruleFile);
         if (metricsFile != null) {
             metricsFile = validateOutput(repo, workspace, metricsFile, inputs, ruleFile);
             if (metricsFile.equals(output) || (Files.exists(output) && Files.exists(metricsFile) && Files.isSameFile(output, metricsFile)))
-                throw new IOException("Metrics output must differ from index output");
+                throw new Failure(COLLISION, "Metrics output must differ from index output");
         }
         if (proofFile != null) {
             if (sources.isEmpty()) throw new IllegalArgumentException("--classification-proof-out requires --source-root");
             proofFile = validateOutput(repo, workspace, proofFile, inputs, ruleFile);
             for (Path other : new Path[]{output, metricsFile}) if (other != null && (proofFile.equals(other)
                     || Files.exists(proofFile) && Files.exists(other) && Files.isSameFile(proofFile, other)))
-                throw new IOException("Classification proof output must differ from other outputs");
+                throw new Failure(COLLISION, "Classification proof output must differ from other outputs");
         }
         if (timingFile != null) {
             timingFile = validateOutput(repo, workspace, timingFile, inputs, ruleFile);
             for (Path other : new Path[]{output, metricsFile, proofFile}) if (other != null && (timingFile.equals(other)
                     || Files.exists(timingFile) && Files.exists(other) && Files.isSameFile(timingFile, other)))
-                throw new IOException("Timing output must differ from other outputs");
+                throw new Failure(COLLISION, "Timing output must differ from other outputs");
             PhaseTimings.begin();
         }
-        if ((reuseInput == null) != (reuseFiles == null)) throw new IOException("Reuse requires checkpoint and file list");
         if (checkpointOut != null || reuseInput != null) {
-            if (!allMethods || sources.isEmpty()) throw new IOException("Checkpoint reuse requires all-methods source analysis");
-            for (Path input : new Path[]{reuseInput,reuseFiles}) if(input!=null) {
-                Path checked=input.toAbsolutePath().normalize();
-                if(!checked.startsWith(workspace)||!Files.isRegularFile(checked)||Files.size(checked)>128L*1024*1024)
-                    throw new IOException("Invalid analysis checkpoint input");
-                Path current=workspace;
-                for(Path part:workspace.relativize(checked)){current=current.resolve(part);if(Files.isSymbolicLink(current))throw new IOException("Checkpoint links forbidden");}
-                inputs.add(checked);
-            }
             if(checkpointOut!=null) {
                 checkpointOut=validateOutput(repo,workspace,checkpointOut,inputs,ruleFile);
-                for(Path other:new Path[]{output,metricsFile,proofFile,timingFile})if(other!=null&&other.equals(checkpointOut))throw new IOException("Checkpoint output must differ");
+                for(Path other:new Path[]{output,metricsFile,proofFile,timingFile})if(other!=null&&(other.equals(checkpointOut)||Files.exists(other)&&Files.exists(checkpointOut)&&Files.isSameFile(other,checkpointOut)))throw new Failure(COLLISION, "Checkpoint output must differ");
             }
             AnalysisReuse.begin(reuseInput,reuseFiles,checkpointOut);
         }
-        if(progressFile!=null){progressFile=validateOutput(repo,workspace,progressFile,inputs,ruleFile);for(Path other:new Path[]{output,metricsFile,proofFile,timingFile,checkpointOut})if(other!=null&&(progressFile.equals(other)||Files.exists(progressFile)&&Files.exists(other)&&Files.isSameFile(progressFile,other)))throw new IOException("Progress output must differ from other outputs");ProgressEvents.begin(progressFile,repo,sources.isEmpty()?roots:sources,tests);}
+        if(progressFile!=null){progressFile=validateOutput(repo,workspace,progressFile,inputs,ruleFile);for(Path other:new Path[]{output,metricsFile,proofFile,timingFile,checkpointOut})if(other!=null&&(progressFile.equals(other)||Files.exists(progressFile)&&Files.exists(other)&&Files.isSameFile(progressFile,other)))throw new Failure(COLLISION, "Progress output must differ from other outputs");ProgressEvents.begin(progressFile,repo,sources.isEmpty()?roots:sources,tests);}
         long totalStart = PhaseTimings.now();
         List<Path> jars = classpathFile == null ? List.of() : ClasspathInput.read(classpathFile, workspace);
         String commit, remote;
@@ -279,25 +281,41 @@ public final class Main {
         } finally { ProgressEvents.reset(); }
     }
 
-    private static Path validateOutput(Path repo, Path workspace, Path output, List<Path> inputs, Path ruleFile) throws IOException {
-        output = output.toAbsolutePath().normalize();
+    private static Path checkpointInput(Path workspace, Path value) throws IOException {
+        Path input = WorkspacePaths.absolute(value, "Checkpoint");
+        if (!input.startsWith(workspace)) throw new Failure(OUTSIDE, "Invalid analysis checkpoint input");
+        Path current = workspace;
+        for (Path part : workspace.relativize(input)) {
+            current = current.resolve(part);
+            if (Files.isSymbolicLink(current)) throw new Failure(LINK, "Checkpoint links forbidden");
+        }
+        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS) || Files.size(input) > 128L*1024*1024
+                || !input.toRealPath().startsWith(workspace))
+            throw new Failure(CHECKPOINT, "Invalid analysis checkpoint input");
+        return input;
+    }
+
+    static Path validateOutput(Path repo, Path workspace, Path output, List<Path> inputs, Path ruleFile) throws IOException {
+        output = WorkspacePaths.absolute(output, "Output");
         // Resolve existing parents before creating anything: symlinks must not turn a workspace path into an outside write.
         Path existing = output;
         while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
-        if (!output.startsWith(workspace) || existing == null || !existing.toRealPath().startsWith(workspace))
-            throw new IOException("Output must remain inside the workspace");
+        if (!output.startsWith(workspace) || existing == null)
+            throw new Failure(OUTSIDE, "Output must remain inside the workspace");
         Path checked = workspace;
         for (Path segment : workspace.relativize(output)) {
             checked = checked.resolve(segment);
-            if (Files.isSymbolicLink(checked)) throw new IOException("Output path must not contain symbolic links");
+            if (Files.isSymbolicLink(checked)) throw new Failure(LINK, "Output path must not contain symbolic links");
         }
+        if (!existing.toRealPath().startsWith(workspace))
+            throw new Failure(OUTSIDE, "Output must remain inside the workspace");
         // Never overwrite source or any file in the verification repository, including .git.
-        if (output.startsWith(workspace.resolve("corpus"))) throw new IOException("Output must not write into the read-only corpus");
-        if (output.startsWith(repo) || output.getFileName().toString().endsWith(".java"))
-            throw new IOException("Output must not overwrite source or repository files");
-        for (Path input : inputs) if (output.equals(input.toAbsolutePath().normalize())
+        if (output.startsWith(workspace.resolve("corpus"))) throw new Failure(CORPUS, "Output must not write into the read-only corpus");
+        if (output.startsWith(repo) || output.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".java"))
+            throw new Failure(SOURCE, "Output must not overwrite source or repository files");
+        for (Path input : inputs) if (output.equals(WorkspacePaths.absolute(input, "Input"))
                 || (Files.exists(output) && Files.isSameFile(output, input)))
-            throw new IOException("Output must not overwrite the " + (input.equals(ruleFile) ? "rules input" : "classpath input"));
+            throw new Failure(INPUT, "Output must not overwrite the " + (input.equals(ruleFile) ? "rules input" : "classpath input"));
         return output;
     }
 

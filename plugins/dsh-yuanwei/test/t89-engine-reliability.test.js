@@ -62,7 +62,7 @@ test('T89 publication prunes old unreferenced builds and keeps pointer targets a
   const left = (await fs.readdir(state.cache)).filter(name => name.startsWith('build-')).sort();
   assert.ok(left.includes(state.buildId)); assert.ok(left.includes('build-ai-target'));
   for (const name of left) await fs.chmod(path.join(state.cache, name, 'snapshot'), 0o700).catch(() => {}); // let the fixture clean up read-only snapshots
-  assert.deepEqual(left.filter(name => name.startsWith('build-stale-')), ['build-stale-3', 'build-stale-4'], 'the two newest unreferenced builds are kept');
+  assert.deepEqual(left.filter(name => name.startsWith('build-stale-')), process.platform==='win32' ? ['build-stale-1','build-stale-2','build-stale-3','build-stale-4'] : ['build-stale-3','build-stale-4'], 'only prune with supported leases');
 });
 
 test('T89 Windows-style watch names for refs are recognised', async () => {

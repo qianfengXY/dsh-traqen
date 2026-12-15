@@ -47,6 +47,8 @@ final class ConfigFiles {
             Path root = repoRoot.toAbsolutePath().normalize();
             rejectSymlinks(workspace);
             rejectSymlinks(root);
+            workspace = WorkspacePaths.absolute(workspace, "Workspace");
+            root = WorkspacePaths.absolute(root, "Repository");
             if (!Files.isDirectory(workspace, LinkOption.NOFOLLOW_LINKS)
                     || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)
                     || !root.startsWith(workspace) || !root.toRealPath().startsWith(workspace.toRealPath()))

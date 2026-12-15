@@ -270,8 +270,13 @@ class CodeIndexTest(unittest.TestCase):
 
     def test_directory_mode_change_during_read_rejected(self):
         mode = stat.S_IMODE(self.directory.stat().st_mode)
-        with self._during_read(lambda: self.directory.chmod(mode ^ stat.S_IXGRP)):
-            self.rejected(self.read)
+        # Windows chmod only toggles READONLY, also covered by _directory_stamp.
+        bit = stat.S_IWRITE if os.name == 'nt' else stat.S_IXGRP
+        try:
+            with self._during_read(lambda: self.directory.chmod(mode ^ bit)):
+                self.rejected(self.read)
+        finally:
+            self.directory.chmod(mode)
 
     @unittest.skipUnless(hasattr(os, 'getuid'), 'POSIX owner check')
     def test_directory_owner_change_during_read_rejected(self):

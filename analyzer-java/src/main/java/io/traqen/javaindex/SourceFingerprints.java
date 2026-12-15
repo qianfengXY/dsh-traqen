@@ -46,13 +46,13 @@ final class SourceFingerprints {
         }
         if (repo == null || filesFile == null || output == null) throw new IllegalArgumentException(usage());
         Path workspace = Path.of(System.getProperty("traqen.workspace", System.getProperty("user.dir"))).toRealPath();
-        repo = repo.toAbsolutePath().normalize();
+        repo = WorkspacePaths.absolute(repo, "Repository");
         if (!repo.startsWith(workspace)) throw new IOException("repo-root must remain inside the workspace");
         rejectSymlinks(repo.getRoot(), repo, "Repository");
         repo = repo.toRealPath();
         if (!repo.startsWith(workspace) || !Files.isDirectory(repo, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("repo-root must be an ordinary workspace directory");
-        filesFile = filesFile.toAbsolutePath().normalize();
+        filesFile = WorkspacePaths.absolute(filesFile, "Files input");
         if (!filesFile.startsWith(workspace)) throw new IOException("Files input must remain inside the workspace");
         rejectSymlinks(filesFile.getRoot(), filesFile, "Files input");
         if (!Files.isRegularFile(filesFile, LinkOption.NOFOLLOW_LINKS))
@@ -173,19 +173,7 @@ final class SourceFingerprints {
     }
 
     private static Path validateOutput(Path repo, Path workspace, Path output, List<Path> inputs) throws IOException {
-        output = output.toAbsolutePath().normalize();
-        Path existing = output;
-        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
-        if (!output.startsWith(workspace) || existing == null || !existing.toRealPath().startsWith(workspace))
-            throw new IOException("Output must remain inside the workspace");
-        rejectSymlinks(workspace, output, "Output");
-        if (output.startsWith(workspace.resolve("corpus")))
-            throw new IOException("Output must not write into the read-only corpus");
-        if (output.startsWith(repo) || output.getFileName().toString().endsWith(".java"))
-            throw new IOException("Output must not overwrite source or repository files");
-        for (Path input : inputs)
-            if (output.equals(input) || (Files.exists(output) && Files.isSameFile(output, input)))
-                throw new IOException("Output must not overwrite fingerprint inputs");
+        output = Main.validateOutput(repo, workspace, output, inputs, null);
         if (Files.isDirectory(output, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Output must be a JSON file, not a directory");
         return output;
     }

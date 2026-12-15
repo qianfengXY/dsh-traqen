@@ -8,7 +8,7 @@ import {RunJournal,makeRunRecord,runCounts,captureTopology} from './run-history.
 import {scopedAnalysis} from './pending-projection.js';
 import {preferenceValue,viewerPreferences} from './view-preferences.js';
 import {summarizeFailureCalls} from './failure-audit.js';
-import {ensurePrivateDirectory} from './private-cache.js';
+import {ensurePrivateDirectory,checkedWindowsRoot} from './private-cache.js';
 import {cleanProjectWarnings} from './project-boundaries.js';
 import {currentAnalyzerIdentity, validateCodeAssets, createCodeAssetsBudget, codeAssetsBudgetReason} from './code-assets.js';
 import { watch, readFileSync, writeFileSync, renameSync, unlinkSync, createReadStream, constants as fsConstants } from 'node:fs';
@@ -42,6 +42,7 @@ export class WorkspaceEngine {
   live(state) { return !this.disposed && !state.closed && this.states.get(state.workspaceId) === state; }
   async init() {
     await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
+    if(process.platform==='win32')this.cacheRoot=checkedWindowsRoot(this.cacheRoot);
     ensurePrivateDirectory(this.cacheRoot);
     for (const [name, field] of [['bindings', 'bindings'], ['opened', 'opened'], ['preferences', 'preferences']]) {
       if (this.disposed) return;
@@ -361,9 +362,18 @@ export class WorkspaceEngine {
         ...(result.analyzerIdentity ? { analyzerIdentity: result.analyzerIdentity } : {}), nodes: result.nodes, edges: result.edges, detectedAt: state.detectedAt, startedAt, finishedAt, durationMs, analysis, ...(accepted ? { ai: accepted } : {}) };
       const pointer = await stageGraphPointer(state.cache, saved); guard();
       const bytes = Buffer.from(JSON.stringify(pointer)), temp = path.join(state.cache, `last-good.${runId}.tmp`);
-      await fs.writeFile(temp, bytes, { mode: 0o600 }); guard();
-      await checkHead(); guard();
-      this.publish(state, temp, accepted, guard, expectedPointer, expectedAI); expectedPointer = bytes;
+      // Retention reads both pointers asynchronously. On Windows an open reader
+      // blocks replacement, and synchronous retries cannot run its close callback.
+      // Drain before the final HEAD check and synchronous compare-and-swap.
+      if (state.pruning) { await state.pruning; guard(); }
+      try {
+        await fs.writeFile(temp, bytes, { mode: 0o600 }); guard();
+        await checkHead(); guard();
+        this.publish(state, temp, accepted, guard, expectedPointer, expectedAI); expectedPointer = bytes;
+      } catch (error) {
+        try { unlinkSync(temp); } catch {}
+        throw error;
+      }
       await retireCodeCheckpoint(path.join(state.cache,result.buildId)).catch(() => false);
       const checkpointSource = result.computation?.checkpointSourceBuildId;
       if (typeof checkpointSource === 'string' && /^build-[a-zA-Z0-9-]+$/.test(checkpointSource)) await retireCodeCheckpoint(path.join(state.cache,checkpointSource)).catch(() => false);
@@ -465,16 +475,22 @@ export class WorkspaceEngine {
           state.analysis = { ...state.analysis, state: cancelled ? 'cancelled' : 'failed', elapsedMs: this.now() - startedAt, finishedAt: this.now(),
             ...(codePublished ? { featureWarning: cancelled ? '功能阶段已取消；新源码图与原功能树已保留' : state.reason } : {}),
             ...(cancelled ? { cancelReason: state.analysis.cancelReason || (state.queuedCommit?'新提交已排队；旧提交结果未发布':revision !== state.revision ? '提交或工程绑定已变化' : requiresAutoFeature ? '自动更新功能已关闭' : '分析任务已中断') } : {}),
-            error: cancelled ? null : { stage: state.analysis.stage, message: state.reason } };
+            error: cancelled ? null : { stage: state.analysis.stage, message: state.reason,
+              ...(['RUNTIME_JAR_HASH_MISMATCH', 'RUNTIME_JAR_IDENTITY_UNKNOWN', 'INSTALL_RULES_UNVERIFIED'].includes(error?.code) ? {code:error.code} : {}) } };
           state.history.push({ commit, runId, discarded: !codePublished, codePublished }); state.history = state.history.slice(-12);
           if (codePublished) {
             // Append diagnostics without replacing published payloads or the AI pointer.
             try {
+              if (state.pruning) await state.pruning;
               const saved = await stageGraphPointer(state.cache, { ...JSON.parse(expectedPointer), analysis: state.analysis });
               const bytes = Buffer.from(JSON.stringify(saved));
-              const temp = path.join(state.cache, `last-good.${runId}.status.tmp`); await fs.writeFile(temp, bytes, { mode: 0o600 });
-              if (this.live(state) && state.analysis.runId === runId && readFileSync(pointerPath).equals(expectedPointer)) { renameRetrySync(temp, pointerPath); expectedPointer = bytes; }
-              else { try { unlinkSync(temp); } catch {} }
+              const temp = path.join(state.cache, `last-good.${runId}.status.tmp`);
+              try {
+                await fs.writeFile(temp, bytes, { mode: 0o600 });
+                if (this.live(state) && state.analysis.runId === runId && readFileSync(pointerPath).equals(expectedPointer)) {
+                  renameRetrySync(temp, pointerPath); expectedPointer = bytes;
+                }
+              } finally { try { unlinkSync(temp); } catch {} }
             } catch { /* Diagnostics never roll back a completed code publication. */ }
           }
         }
@@ -506,7 +522,11 @@ export class WorkspaceEngine {
     try {
       if (accepted) writeFileSync(aiTemp, JSON.stringify(slimPointer(accepted)), { mode: 0o600, flag: 'wx' }); guard();
       if (accepted) { renameRetrySync(aiTemp, aiPointer); changedAI = true; }
-      renameRetrySync(temp, pointer); changedGraph = true;
+      try { renameRetrySync(temp, pointer); changedGraph = true; }
+      catch (error) {
+        if (['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw new SafeError('图缓存指针被占用或访问被拒绝；本阶段未发布');
+        throw error;
+      }
     } catch (error) {
       const restore = (target, bytes) => { if (bytes === null) { try { unlinkSync(target); } catch {} } else { const rollback = `${target}.${randomUUID()}.rollback`; writeFileSync(rollback, bytes, { mode: 0o600 }); renameRetrySync(rollback, target); } };
       if (changedGraph) restore(pointer, previous); if (changedAI) restore(aiPointer, previousAI); throw error;

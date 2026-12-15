@@ -107,12 +107,13 @@ for(const replacement of ['inode','token'])test(`failure cleanup does not delete
   const result=write.call(this,file,...args);
   if(typeof file==='string'&&file.endsWith('.tmp')&&!replaced){
    replaced=true;
-   if(replacement==='inode'){write(lock+'.other','different-owner',{mode:0o600});fs.renameSync(lock+'.other',lock);}
+   if(replacement==='inode'){write(lock+'.other','different-owner',{mode:0o600});if(process.platform==='win32')fs.renameSync(lock,lock+'.held');fs.renameSync(lock+'.other',lock);}
    else write(lock,'different-owner');
   }
   return result;
  });
  assert.equal(a.save({...run(),state:'ready'}),false);
+ if(process.platform==='win32'&&replacement==='inode')fs.unlinkSync(lock+'.held');
  assert.equal(fs.readFileSync(lock,'utf8'),'different-owner');
  assert.equal(a.read().analysis.state,'running');
  assert.deepEqual(fs.readdirSync(cache).sort(),['analysis-progress.json','analysis-progress.json.lock']);

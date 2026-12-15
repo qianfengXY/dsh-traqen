@@ -9,6 +9,14 @@ export const MAX_JAVA_DIAGNOSTIC_BYTES = 64 * 1024;
 export const MAX_JAVA_DIAGNOSTIC_LINE_BYTES = 1024;
 export const MAX_JAVA_DIAGNOSTIC_FRAMES = 16;
 
+// Exact headers only. Never retain a free-form message, even after a known code.
+const PATH_HINTS = new Map([
+  ['OUTSIDE', '路径不在工作区内'], ['LINK', '路径含符号链接或目录联接'],
+  ['CORPUS', '输出不能写入只读语料库'], ['SOURCE', '输出不能覆盖仓库或源文件'],
+  ['INPUT', '输出不能覆盖输入文件'], ['COLLISION', '多个输出指向同一文件'],
+  ['CHECKPOINT', '检查点输入无效'], ['VERIFY', '无法安全核验路径'],
+].map(([code, hint]) => [`java.io.IOException: TRAQEN_PATH_${code}`, hint]));
+
 const TYPES = new Map([
   ['java.lang.OutOfMemoryError', 'java.lang.OutOfMemoryError'],
   ['java.lang.UnsupportedClassVersionError', 'java.lang.UnsupportedClassVersionError'],
@@ -119,7 +127,7 @@ const FRAME = /^(?:\t| {4})at (?:java\.base\/)?([A-Za-z_$][A-Za-z0-9_$.]*\.(?:[A
 /**
  * Bounded streaming, ASCII-only type/frame recognition; no stderr/message/source is returned.
  * push accepts Buffer only (other inputs disable the collector without coercion).
- * finish is idempotent: null, or frozen { type, firstFrame: string | null }.
+ * finish is idempotent: null, or frozen { type, firstFrame: string | null, pathHint?: fixed text }.
  * Scan only the first 64 KiB, keeping at most a 1024-byte line. Oversized/invalid
  * lines are discarded whole; a line cut by the total budget is never parsed.
  * The first recognized exception wins. firstFrame means the first allowlisted
@@ -134,7 +142,7 @@ export function createJavaDiagnosticCollector() {
   let stopped = false;
   let finished = false;
   let type = null;
-  let firstFrame = null;
+  let firstFrame = null, pathHint;
   let inTrace = false;
   let frames = 0;
   let result = null;
@@ -150,6 +158,7 @@ export function createJavaDiagnosticCollector() {
       if (!type) {
         const match = HEADER.exec(text);
         type = match ? TYPES.get(match[1]) ?? null : null;
+        pathHint = PATH_HINTS.get(text);
         inTrace = type !== null;
       } else if (inTrace && !firstFrame) {
         const match = FRAME.exec(text);
@@ -195,7 +204,7 @@ export function createJavaDiagnosticCollector() {
   function finish() {
     if (!finished) {
       if (!stopped && (length || discardLine)) acceptLine();
-      result = type ? Object.freeze({ type, firstFrame }) : null;
+      result = type ? Object.freeze(pathHint ? { type, firstFrame, pathHint } : { type, firstFrame }) : null;
       line.fill(0);
       length = 0;
       finished = true;

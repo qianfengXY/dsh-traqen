@@ -10,12 +10,14 @@ import {defaultCacheRoot} from '../analysis-engine.js';
 import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 
+import {gitReadOptions} from '../platform.js';
 const PACKAGE=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const temp=async name=>fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),name)));
 async function repository(files){
  const repo=await temp('t89-repo-');await git(repo,'init','-q');await git(repo,'config','user.name','Fixture');await git(repo,'config','user.email','fixture@localhost');
  for(const [name,text] of Object.entries(files)){const file=path.join(repo,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);}
- await git(repo,'add','.');await git(repo,'commit','-qm','initial');return repo;
+ const write=(...args)=>run('git',[...gitReadOptions(repo),'-C',repo,...args],{timeout:120000,limit:65536});
+ await write('add','.');await write('commit','-qm','initial');return repo;
 }
 
 test('T89 budgets: legacy bound kept, no-progress and hard limits follow the project size',()=>{
@@ -34,7 +36,7 @@ test('T89 a child that keeps reporting progress outlives the idle window; a sile
  const started=Date.now();
  await assert.rejects(run(process.execPath,['-e','setTimeout(()=>{},60000)'],{timeout:20000,heartbeat:{file,idleMs:400,pollMs:50}}),error=>error instanceof SafeError&&error.message==='分析无进展超时');
  assert.ok(Date.now()-started<10000);
- const failure=await recordJavaIndexFailure(new SafeError('分析无进展超时'),{directory,javaFiles:5,timeoutMs:999000,idleTimeoutMs:400000,elapsedMs:1234});
+ const failure=await recordJavaIndexFailure(new SafeError('分析无进展超时'),{directory,javaFiles:5,heapLimit:'-Xmx4g',timeoutMs:999000,idleTimeoutMs:400000,elapsedMs:1234});
  assert.match(failure.message,/^Java 分析无进展超时：已用堆上限 4 GB、工程 5 个文件，已用 2 秒，连续 400 秒没有进度/);
 });
 

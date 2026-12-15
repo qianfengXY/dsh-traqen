@@ -40,6 +40,18 @@ class TreeTests(unittest.TestCase):
         self.assertCountEqual(files, [self.snapshot / 'secret.properties', self.snapshot / 'src' / 'A.java'])
         return seen
 
+    def test_install_attributes_only(self):
+        leaf = self.snapshot / 'src' / 'A.java'
+        for request in [dict(self.request, action='verify-install-tree'),
+                        dict(path=str(self.root), action='verify-install-file', file=str(leaf))]:
+            def attributes(target):
+                return 0x400 if Path(target) == flagged else 0x10 if Path(target).is_dir() else 0
+            flagged = None
+            native.verify_install(request, attributes)
+            for flagged in (self.root, self.snapshot, leaf):
+                with self.assertRaises(native.InstallReparseError):
+                    native.verify_install(request, attributes)
+
     def test_inventory_includes_ancestor_chain_and_all_nested_entries(self):
         seen = self.verify()
         for target in [self.root, self.root / 'build', self.snapshot,

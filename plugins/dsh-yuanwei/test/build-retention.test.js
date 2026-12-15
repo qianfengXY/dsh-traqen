@@ -18,6 +18,14 @@ async function fixture(t) {
   const recent = async () => { await build('build-recent-a', 1200000); await build('build-recent-b', 1201000); };
   return { root, cache, now, old, build, pointer, recent };
 }
+const disabled = process.platform === 'win32';
+async function assertUnclaimed(claim) {
+  assert.equal(claim.supported, false);
+  assert.equal(claim.reason, 'windows-auto-prune-disabled');
+  assert.equal(claim.marker, null);
+  assert.equal(claim.token, null);
+  assert.equal(await claim.release(), false);
+}
 const exists = async file => { try { await fs.lstat(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 
 test('keeps pointer targets, newest two others and at least ten minutes of grace', async t => {
@@ -27,7 +35,10 @@ test('keeps pointer targets, newest two others and at least ten minutes of grace
   await f.build('build-young', RETENTION_GRACE_MS - 1);
   await f.build('build-old');
   const removed = await pruneBuilds(f.cache, [], { now: f.now, minAgeMs: 0, keepRecent: 0 });
-  assert.deepEqual(removed.sort(), ['build-old', 'build-recent-b']);
+  if (disabled) {
+    assert.deepEqual(removed, []);
+    for (const id of ['build-old', 'build-recent-b']) assert.ok(await exists(path.join(f.cache, id)));
+  } else assert.deepEqual(removed.sort(), ['build-old', 'build-recent-b']);
   for (const name of ['build-pointer', 'build-ai', 'build-young', 'build-recent-a']) assert.ok(await exists(path.join(f.cache, name)));
 });
 
@@ -37,20 +48,23 @@ test('T94b retention protects large pointer targets and stops above 2 MiB', asyn
     await f.build(buildId);
     await fs.writeFile(path.join(f.cache, name), JSON.stringify({buildId}).padEnd(size), {mode:0o600});
   }
-  assert.deepEqual(await pruneBuilds(f.cache, [], {now:f.now}), ['build-unused']);
+  assert.deepEqual(await pruneBuilds(f.cache, [], {now:f.now}), disabled ? [] : ['build-unused']);
+  if (disabled) assert.ok(await exists(path.join(f.cache, 'build-unused')));
   await f.build('build-keep');
   const file = path.join(f.cache, 'ai-last-good.json');
   const pointer = JSON.stringify({buildId:'build-ai'}).padEnd(2 * 1024 * 1024);
   await fs.writeFile(file, pointer + ' ');
   assert.deepEqual(await pruneBuilds(f.cache, [], {now:f.now}), []);
   await fs.writeFile(file, pointer);
-  assert.deepEqual(await pruneBuilds(f.cache, [], {now:f.now}), ['build-keep']);
+  assert.deepEqual(await pruneBuilds(f.cache, [], {now:f.now}), disabled ? [] : ['build-keep']);
+  if (disabled) assert.ok(await exists(path.join(f.cache, 'build-keep')));
 });
 
 test('cross-instance markers protect long-running work and release owns only its token', async t => {
   const f = await fixture(t); await f.recent(); const directory = await f.build('build-worker');
   const other = await import(new URL('../build-retention.js?independent-instance', import.meta.url).href);
   const first = await claimBuild(directory, { runId: 'model-long' }), second = await other.claimBuild(directory, { runId: 'verify-long' });
+  if (disabled) { await assertUnclaimed(first); await assertUnclaimed(second); assert.deepEqual(await fs.readdir(directory), ['artifact.json']); return; }
   assert.ok(isBuildLeaseName(path.basename(first.marker))); await f.old(directory, 86400000);
   assert.deepEqual(await other.pruneBuilds(f.cache, [], { now: f.now }), []);
   assert.equal(await first.release(), true); assert.equal(await first.release(), false);
@@ -89,6 +103,7 @@ test('corrupt, duplicate-key, linked or oversized pointers fail closed for the w
 test('preflight refuses symlink, hardlink and foreign-owned leaves without chmod or outside deletion', async t => {
   const f = await fixture(t); await f.recent();
   const outside = path.join(f.root, 'outside'); await fs.mkdir(outside, { mode: 0o700 }); const external = path.join(outside, 'keep.txt'); await fs.writeFile(external, 'keep', { mode: 0o600 }); await fs.chmod(outside, 0o500);
+  const originalMode = (await fs.stat(outside)).mode & 0o777;
   const symlink = await f.build('build-symlink'); await fs.symlink(outside, path.join(symlink, 'snapshot')); await f.old(symlink);
   const hardlink = await f.build('build-hardlink'); await fs.link(external, path.join(hardlink, 'linked.txt')); await f.old(hardlink);
   const foreign = await f.build('build-foreign'), foreignFile = path.join(foreign, 'artifact.json'), actual = fsSync.lstatSync;
@@ -96,17 +111,19 @@ test('preflight refuses symlink, hardlink and foreign-owned leaves without chmod
   t.mock.method(fsSync, 'lstatSync', (file, options) => falsify(file, actual(file, options)));
   const asyncStat = fs.lstat; t.mock.method(fs, 'lstat', async (file, options) => falsify(file, await asyncStat(file, options)));
   assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now }), []);
-  assert.equal(await fs.readFile(external, 'utf8'), 'keep'); assert.equal((await fs.stat(outside)).mode & 0o777, 0o500);
+  assert.equal(await fs.readFile(external, 'utf8'), 'keep'); assert.equal((await fs.stat(outside)).mode & 0o777, disabled ? originalMode : 0o500);
 });
 
 test('safe read-only snapshot directories are removed through owned descriptor chmod', async t => {
   const f = await fixture(t); await f.recent(); const directory = await f.build('build-readonly'), snapshot = path.join(directory, 'snapshot');
   await fs.mkdir(snapshot, { mode: 0o700 }); await fs.writeFile(path.join(snapshot, 'Small.java'), 'class Small {}', { mode: 0o444 }); await fs.chmod(snapshot, 0o555); await f.old(directory);
-  assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now }), ['build-readonly']);
+  assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now }), disabled ? [] : ['build-readonly']);
+  if (disabled) assert.ok(await exists(path.join(f.cache, 'build-readonly')));
 });
 
 test('replaced or edited marker is never released by an old token', async t => {
   const f = await fixture(t); const directory = await f.build('build-claim'); const claim = await claimBuild(directory, { runId: 'first' });
+  if (disabled) { await assertUnclaimed(claim); assert.deepEqual(await fs.readdir(directory), ['artifact.json']); return; }
   const bytes = await fs.readFile(claim.marker), aside = path.join(directory, 'saved-marker'); await fs.rename(claim.marker, aside); await fs.writeFile(claim.marker, bytes, { mode: 0o600 });
   assert.equal(await claim.release(), false); assert.ok(await exists(claim.marker));
   const second = await claimBuild(directory, { runId: 'second' }); await fs.writeFile(second.marker, '{}'); assert.equal(await second.release(), false); assert.ok(await exists(second.marker));
@@ -121,12 +138,13 @@ test('busy or unknown gates skip prune and cannot be silently reaped', async t =
 test('late checkpoint or nested symlink aborts deletion before touching outside permissions', async t => {
   const f = await fixture(t); await f.recent(); await f.build('build-checkpoint-race'); await f.build('build-link-race');
   const outside = path.join(f.root, 'outside'); await fs.mkdir(outside, { mode: 0o700 }); await fs.writeFile(path.join(outside, 'keep'), 'keep'); await fs.chmod(outside, 0o500);
+  const originalMode = (await fs.stat(outside)).mode & 0o777;
   assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now, async beforeDelete(directory) {
     if (directory.endsWith('build-link-race')) await fs.symlink(outside, path.join(directory, 'snapshot'));
     else await fs.writeFile(path.join(directory, 'unknown-checkpoint'), 'malformed');
     await f.old(directory);
   } }), []);
-  assert.equal((await fs.stat(outside)).mode & 0o777, 0o500); assert.equal(await fs.readFile(path.join(outside, 'keep'), 'utf8'), 'keep');
+  assert.equal((await fs.stat(outside)).mode & 0o777, disabled ? originalMode : 0o500); assert.equal(await fs.readFile(path.join(outside, 'keep'), 'utf8'), 'keep');
 });
 
 test('a replaced gate aborts pruning and is not removed by the old owner', async t => {
@@ -134,14 +152,27 @@ test('a replaced gate aborts pruning and is not removed by the old owner', async
   assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now, async beforeDelete() {
     await fs.rename(gate, path.join(f.cache, 'saved-gate')); await fs.writeFile(gate, 'replacement', { mode: 0o600 });
   } }), []);
-  assert.equal(await fs.readFile(gate, 'utf8'), 'replacement'); assert.ok(await exists(path.join(f.cache, 'build-victim')));
+  if (disabled) assert.equal(await exists(gate), false);
+  else assert.equal(await fs.readFile(gate, 'utf8'), 'replacement');
+  assert.ok(await exists(path.join(f.cache, 'build-victim')));
 });
+
+// Fail instead of waiting forever if pruning returns before the gate hook.
+async function waitForGate(entered, pruning) {
+  await Promise.race([entered, pruning.then(() => assert.fail('prune ended before beforeDelete'))]);
+}
 
 test('claim waits for pruning gate and refuses a build removed before acquisition', async t => {
   const f = await fixture(t); await f.recent(); const directory = await f.build('build-victim');
   let enter, proceed; const entered = new Promise(resolve => { enter = resolve; }), continuing = new Promise(resolve => { proceed = resolve; });
   const pruning = pruneBuilds(f.cache, [], { now: f.now, async beforeDelete() { enter(); await continuing; } });
-  await entered;
+  if (process.platform === 'win32') {
+    assert.deepEqual(await pruning, []);
+    assert.equal(await exists(path.join(f.cache, RETENTION_GATE)), false);
+    assert.ok(await exists(directory));
+    return;
+  }
+  await waitForGate(entered, pruning);
   const claiming = claimBuild(directory, { runId: 'too-late' });
   const rejected = assert.rejects(claiming, /ENOENT/);
   proceed(); assert.deepEqual(await pruning, ['build-victim']); await rejected;
@@ -169,7 +200,9 @@ test('tiny multi-entry scan and deletion keep timer heartbeats alive without rea
   const syncRead = t.mock.method(fsSync, 'readdirSync', () => { throw Error('No bulk synchronous traversal'); });
   const asyncRead = t.mock.method(fs, 'readdir', async () => { throw Error('No bulk asynchronous traversal'); });
   try {
-    assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now, beforeDelete() { beatsBeforeDelete = beats; } }), ['build-yield']);
+    assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now, beforeDelete() { beatsBeforeDelete = beats; } }), disabled ? [] : ['build-yield']);
+    if (disabled) assert.ok(await exists(path.join(f.cache, 'build-yield')));
+    if (disabled) { assert.equal(beatsBeforeDelete, 0); return; }
     assert.ok(beatsBeforeDelete > 0, 'timer ran during candidate scanning');
     assert.ok(beats > beatsBeforeDelete, 'timer ran during preflight/removal');
   } finally { clearInterval(timer); syncRead.mock.restore(); asyncRead.mock.restore(); }
@@ -180,7 +213,13 @@ test('production single-flight merges same-cache keeps and drops other-cache req
   let enter, proceed; const entered = new Promise(resolve => { enter = resolve; }), continuing = new Promise(resolve => { proceed = resolve; });
   let extraHooks = 0;
   const first = pruneBuilds(f.cache, [], { now: f.now, async beforeDelete() { enter(); await continuing; } });
-  await entered;
+  if (process.platform === 'win32') {
+    assert.deepEqual(await first, []);
+    assert.equal(await exists(path.join(f.cache, RETENTION_GATE)), false);
+    assert.ok(await exists(path.join(f.cache, 'build-keep-late')));
+    return;
+  }
+  await waitForGate(entered, first);
   const second = pruneBuilds(f.cache, ['build-keep-late'], { beforeDelete() { extraHooks++; } });
   assert.equal(first, second);
   assert.deepEqual(await pruneBuilds(other.cache, [], { beforeDelete() { extraHooks++; } }), []);
@@ -199,15 +238,18 @@ test('cache root enumeration has a fixed cap and closes its iterator on rejectio
     return { async *[Symbol.asyncIterator]() { try { for (let i = 0; i < RETENTION_MAX_ENTRIES + 3; i++) { yielded++; yield { name: 'unrelated-metadata' }; } } finally { closed = true; } } };
   });
   let beats = 0; const timer = setInterval(() => beats++, 0);
-  try { assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now }), []); assert.ok(beats > 0, 'fixed yields run timers even when async filesystem mocks resolve immediately'); }
+  try { assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now }), []); if (!disabled) assert.ok(beats > 0, 'fixed yields run timers even when async filesystem mocks resolve immediately'); }
   finally { clearInterval(timer); }
+  if (disabled) { assert.equal(yielded, 0); assert.equal(closed, false); return; }
   assert.equal(yielded, RETENTION_MAX_ENTRIES + 1); assert.equal(closed, true);
   assert.equal(await exists(path.join(f.cache, RETENTION_GATE)), false);
 });
 
 test('cache/build links and changed leaf identity fail closed', async t => {
   const f = await fixture(t); await f.recent(); const directory = await f.build('build-victim'); const alias = path.join(f.root, 'cache-alias'); await fs.symlink(f.cache, alias);
-  assert.deepEqual(await pruneBuilds(alias, [], { now: f.now }), []); await assert.rejects(claimBuild(path.join(alias, 'build-victim'), { runId: 'linked' }));
+  assert.deepEqual(await pruneBuilds(alias, [], { now: f.now }), []);
+  if (disabled) await assertUnclaimed(await claimBuild(path.join(alias, 'build-victim'), { runId: 'linked' }));
+  else await assert.rejects(claimBuild(path.join(alias, 'build-victim'), { runId: 'linked' }));
   const outside = path.join(f.root, 'outside'); await fs.mkdir(outside); await fs.writeFile(path.join(outside, 'keep'), 'keep');
   assert.deepEqual(await pruneBuilds(f.cache, [], { now: f.now, async beforeDelete() { await fs.rename(directory, path.join(f.root, 'saved')); await fs.symlink(outside, directory); } }), []);
   assert.equal(await fs.readFile(path.join(outside, 'keep'), 'utf8'), 'keep');

@@ -5,7 +5,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { ensurePrivateDirectory, assertNoReparseTreeAsync, assertPrivateFileAsync } from './private-cache.js';
+import { assertInstallTreeAsync, assertInstallFileAsync, ensurePrivateDirectory, assertNoReparseTreeAsync, assertPrivateFileAsync } from './private-cache.js';
 import { MAX_POINTER_BYTES } from './build-retention.js';
 import { createOwnedCodeReader } from './code-assets.js';
 
@@ -87,38 +87,65 @@ export const RUNTIME_JAR_MAX_BYTES = 256 * 1024 * 1024;
 /** A half-copied, unowned or unverifiable runtime must never be admitted.
  * Tests/callers may tighten the byte limit, never raise the 256 MiB ceiling. */
 export async function runtimeJarIdentity(runtime, { maxJarBytes = RUNTIME_JAR_MAX_BYTES } = {}) {
-  const unknown = { jarSha256: null, expected: null, ok: false, code: 'RUNTIME_JAR_IDENTITY_UNKNOWN' };
-  if(!Number.isSafeInteger(maxJarBytes)||maxJarBytes<1||maxJarBytes>RUNTIME_JAR_MAX_BYTES)return unknown;
-  let manifestHandle,jarHandle;
+  const unknown = reason => ({ jarSha256: null, expected: null, ok: false, code: 'RUNTIME_JAR_IDENTITY_UNKNOWN',
+    message: `无法安全确认分析器文件：${reason}；请检查安装目录或重新运行 prepare-runtime.py 后重试` });
+  if (!Number.isSafeInteger(maxJarBytes) || maxJarBytes < 1 || maxJarBytes > RUNTIME_JAR_MAX_BYTES) return unknown('大小限制无效');
+  const windows = process.platform === 'win32';
+  const unsafeMode = stat => !windows && (stat.uid !== process.getuid() || (stat.mode & 0o022) !== 0);
+  const same = (a,b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+  const linked = '存在符号链接、目录联接或重解析点', changed = '读取期间文件或目录发生变化';
+  let manifestHandle, jarHandle, reason = '安装目录不可访问';
   try {
-    const root=await fs.realpath(runtime),rootStat=await fs.lstat(runtime);
-    if(rootStat.isSymbolicLink()||!rootStat.isDirectory()||process.platform!=='win32'&&(rootStat.uid!==process.getuid()||(rootStat.mode&0o022)!==0))return unknown;
-    if(process.platform==='win32')await assertNoReparseTreeAsync(path.dirname(root),root);
-    const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
-    const open=async name=>{
-      const file=path.join(root,name),before=await fs.lstat(file);
-      if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||process.platform!=='win32'&&(before.uid!==process.getuid()||(before.mode&0o022)!==0))throw Error('unowned runtime');
-      if(process.platform==='win32')await assertPrivateFileAsync(file);
-      const handle=await fs.open(file,fsSync.constants.O_RDONLY|(fsSync.constants.O_NOFOLLOW??0));
-      if(!same(before,await handle.stat())){await handle.close();throw Error('changed runtime');}
+    const rootStat = await fs.lstat(runtime);
+    if (rootStat.isSymbolicLink()) return unknown(linked);
+    if (!rootStat.isDirectory() || unsafeMode(rootStat)) return unknown('安装目录类型或权限不符合要求');
+    if (windows) {
+      reason = '安装目录重解析点检查失败';
+      await assertInstallTreeAsync(runtime);
+    }
+    const root = await fs.realpath(runtime);
+    const open = async name => {
+      const file = path.join(root, name);
+      reason = `${name} 无法读取`;
+      const before = await fs.lstat(file);
+      if (before.isSymbolicLink()) return unknown(linked);
+      if (!before.isFile() || before.nlink !== 1 || unsafeMode(before)) return unknown(`${name} 不是单链接普通文件或权限不符合要求`);
+      if (windows) {
+        reason = `${name} 重解析点检查失败`;
+        await assertInstallFileAsync(runtime, path.join(runtime,name));
+      }
+      reason = `${name} 无法读取`;
+      const handle = await fs.open(file, fsSync.constants.O_RDONLY | (fsSync.constants.O_NOFOLLOW ?? 0));
       return {handle,before,file};
     };
-    const manifest=await open('manifest.json');manifestHandle=manifest.handle;
-    if(manifest.before.size>4096)return unknown;
-    const buffer=Buffer.alloc(4097),{bytesRead}=await manifestHandle.read(buffer,0,buffer.length,0);
-    if(bytesRead!==manifest.before.size||bytesRead>4096||!same(manifest.before,await manifestHandle.stat())||!same(manifest.before,await fs.lstat(manifest.file)))return unknown;
-    const expected=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead)))?.jarSha256;
-    if(typeof expected!=='string'||!/^[a-fA-F0-9]{64}$/.test(expected))return unknown;
-    const jar=await open('traqen-java.jar');jarHandle=jar.handle;
-    if(jar.before.size>maxJarBytes)return unknown;
-    const hash=createHash('sha256');let size=0;
+    const manifest = await open('manifest.json');
+    if (!manifest.handle) return manifest;
+    manifestHandle = manifest.handle;
+    if (!same(manifest.before, await manifestHandle.stat())) return unknown(changed);
+    if (manifest.before.size > 4096) return unknown('清单大小超限');
+    const buffer = Buffer.alloc(4097), {bytesRead} = await manifestHandle.read(buffer,0,buffer.length,0);
+    if (bytesRead !== manifest.before.size || bytesRead > 4096 || !same(manifest.before,await manifestHandle.stat()) || !same(manifest.before,await fs.lstat(manifest.file))) return unknown(changed);
+    reason = '清单格式无效';
+    const expected = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead)))?.jarSha256;
+    if (typeof expected !== 'string' || !/^[a-fA-F0-9]{64}$/.test(expected)) return unknown(reason);
+    const jar = await open('traqen-java.jar');
+    if (!jar.handle) return jar;
+    jarHandle = jar.handle;
+    if (!same(jar.before,await jarHandle.stat())) return unknown(changed);
+    if (jar.before.size > maxJarBytes) return unknown('JAR 大小超限');
+    const hash = createHash('sha256'); let size = 0;
     // end is inclusive: at most cap+1 bytes, even if a concurrent writer grows it.
-    for await(const chunk of jarHandle.createReadStream({autoClose:false,end:maxJarBytes})){hash.update(chunk);size+=chunk.length;}
-    if(size>maxJarBytes||size!==jar.before.size||!same(jar.before,await jarHandle.stat())||!same(jar.before,await fs.lstat(jar.file))||!same(manifest.before,await fs.lstat(manifest.file))||await fs.realpath(runtime)!==root)return unknown;
-    const afterRoot=await fs.lstat(runtime);if(afterRoot.isSymbolicLink()||afterRoot.dev!==rootStat.dev||afterRoot.ino!==rootStat.ino||process.platform!=='win32'&&(afterRoot.uid!==process.getuid()||(afterRoot.mode&0o022)!==0))return unknown;
-    const jarSha256=hash.digest('hex');return {jarSha256,expected:expected.toLowerCase(),ok:expected.toLowerCase()===jarSha256};
-  } catch { return unknown; }
-  finally { await manifestHandle?.close();await jarHandle?.close(); }
+    for await (const chunk of jarHandle.createReadStream({autoClose:false,end:maxJarBytes})) { hash.update(chunk); size += chunk.length; }
+    if (size > maxJarBytes || size !== jar.before.size || !same(jar.before,await jarHandle.stat()) || !same(jar.before,await fs.lstat(jar.file)) || !same(manifest.before,await fs.lstat(manifest.file)) || await fs.realpath(runtime) !== root) return unknown(changed);
+    const afterRoot = await fs.lstat(runtime);
+    if (afterRoot.isSymbolicLink() || afterRoot.dev !== rootStat.dev || afterRoot.ino !== rootStat.ino || unsafeMode(afterRoot)) return unknown(changed);
+    const jarSha256 = hash.digest('hex'), identity = {jarSha256,expected:expected.toLowerCase()};
+    if (identity.expected !== jarSha256) return {...identity,ok:false,code:'RUNTIME_JAR_HASH_MISMATCH',
+      message:'分析器文件与清单不一致（可能更新中断或文件损坏）；请重新运行 prepare-runtime.py 后重试'};
+    return {...identity,ok:true};
+  } catch (error) {
+    return unknown(error.code === 'INSTALL_REPARSE' || error.code === 'ELOOP' ? linked : reason);
+  } finally { await manifestHandle?.close(); await jarHandle?.close(); }
 }
 
 /** Free-space admission. Estimate: ~256 KiB of artifacts per Java file per build, plus 1 GiB. */

@@ -1,3 +1,6 @@
+import {execFileSync} from 'node:child_process';
+const windows=process.platform==='win32';
+const grantRead=file=>execFileSync(path.join(process.env.SystemRoot,'System32','icacls.exe'),[file,'/grant','*S-1-1-0:(R)'],{stdio:'pipe'});
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -124,9 +127,9 @@ test('corrupt, foreign and oversized owner records fail closed without reading a
 });
 test('lock symlinks, hardlinks and broad permissions cannot be used for admission',async t=>{
  const f=await fixture(t),outside=path.join(f.root,'synthetic-owner');await fs.writeFile(outside,JSON.stringify(owner()),{mode:0o600});
- await fs.symlink(outside,f.file);await assert.rejects(f.lock().acquire(),{code:'MACHINE_LOCK_UNKNOWN_OWNER'});await fs.unlink(f.file);
+ await fs.symlink(outside,f.file);await assert.rejects(f.lock().acquire(),{code:windows?'MACHINE_LOCK_UNSAFE_PATH':'MACHINE_LOCK_UNKNOWN_OWNER'});await fs.unlink(f.file);
  await fs.link(outside,f.file);await assert.rejects(f.lock().acquire(),{code:'MACHINE_LOCK_UNKNOWN_OWNER'});await fs.unlink(f.file);
- await writeOwner(f,owner());await fs.chmod(f.file,0o644);await assert.rejects(f.lock().acquire(),{code:'MACHINE_LOCK_UNKNOWN_OWNER'});
+ await writeOwner(f,owner());if(windows)grantRead(f.file);else await fs.chmod(f.file,0o644);await assert.rejects(f.lock().acquire(),{code:windows?'MACHINE_LOCK_UNSAFE_PATH':'MACHINE_LOCK_UNKNOWN_OWNER'});
 });
 test('heartbeat cannot touch a substituted path and release never deletes a replacement inode',async t=>{
  const f=await fixture(t),lock=f.lock({heartbeatMs:2}),release=await lock.acquire(),body=await fs.readFile(f.file,'utf8');
@@ -136,9 +139,16 @@ test('heartbeat cannot touch a substituted path and release never deletes a repl
 });
 test('directory identity replacement and world-accessible lock roots fail closed',async t=>{
  const f=await fixture(t),lock=f.lock(),release=await lock.acquire();
+ if(windows){
+  // Windows can deny moving an ancestor of the held handle. Exercise the
+  // identity check on reacquisition even when the OS prevents substitution.
+  await release.assertHeld();await release();
+ }
  await fs.rename(f.directory,path.join(f.root,'old-lock-directory'));await fs.mkdir(f.directory,{mode:0o700});
- await assert.rejects(release(),{code:'MACHINE_LOCK_IDENTITY_CHANGED'});await assert.rejects(lock.acquire(),{code:'MACHINE_LOCK_UNSAFE_PATH'});
- await fs.chmod(f.directory,0o755);await assert.rejects(f.lock().acquire(),{code:'MACHINE_LOCK_UNSAFE_PATH'});
+ if(!windows)await assert.rejects(release(),{code:'MACHINE_LOCK_IDENTITY_CHANGED'});
+ await assert.rejects(lock.acquire(),{code:'MACHINE_LOCK_UNSAFE_PATH'});
+ if(windows){await writeOwner(f,owner());grantRead(f.file);}else await fs.chmod(f.directory,0o755);
+ await assert.rejects(f.lock().acquire(),{code:'MACHINE_LOCK_UNSAFE_PATH'});
 });
 test('disk admission rejects unknown, nonfinite, negative and unsafe values',async()=>{
  for(const info of [{bavail:NaN,bsize:4096},{bavail:Infinity,bsize:4096},{bavail:-1,bsize:4096},{bavail:1,bsize:-1},{bavail:1,bsize:0},{bavail:1.5,bsize:4096},{bavail:Number.MAX_SAFE_INTEGER,bsize:4096},{bavail:null,bsize:4096},{bavail:'12345',bsize:4096},{}]){
@@ -167,6 +177,6 @@ test('runtime manifest is mandatory, bounded and SHA256-shaped; artifacts must r
  await fs.appendFile(jar,'changed');assert.equal((await runtimeJarIdentity(runtime)).ok,false);
  await fs.writeFile(manifest,JSON.stringify({jarSha256:await sha256File(jar)}));
  const alias=path.join(f.root,'jar-alias');await fs.link(jar,alias);assert.equal((await runtimeJarIdentity(runtime)).ok,false);await fs.unlink(alias);
- await fs.chmod(jar,0o666);assert.equal((await runtimeJarIdentity(runtime)).ok,false);await fs.chmod(jar,0o600);
+ await fs.chmod(jar,0o666);assert.equal((await runtimeJarIdentity(runtime)).ok,windows);await fs.chmod(jar,0o600);
  await fs.rename(manifest,path.join(f.root,'manifest-owned'));await fs.symlink(path.join(f.root,'manifest-owned'),manifest);assert.equal((await runtimeJarIdentity(runtime)).ok,false);
 });

@@ -11,9 +11,9 @@ DSH 插件：把已提交的 Java 工程组织成 **业务功能 → 接口 → 
 - 从源码构建另需 Maven **3.9+**。首次 Maven 构建需获取公共依赖；无需 npm 依赖安装。
 - DSH 启动环境须能找到 Python 3.10+（Windows 优先 `py -3`）、`git`、`java`，或为 Java 设置 `JAVA_HOME`。
 
-## Windows（本版未在 Windows 上重新验证）
+## Windows
 
-
+- Windows 暂不自动清理旧构建，以免误删仍在读取的结果。缓存占用会随构建次数增加。
 - 安装 Git for Windows、Python **3.10+**（建议安装 `py` 启动器）和 JDK **17+**，确保 DSH 的启动环境 PATH 可找到工具。可在终端检查 `git --version`、`py -3 --version`、`java -version`；插件不会修改系统 PATH 或重启 DSH。
 - Windows 按 `py -3` → `python` → `python3` 探测，并实际检查版本；商店占位程序和过旧解释器不算成功。`JAVA_HOME` 使用 `bin/java.exe`，支持带空格的路径。POSIX 保留现有解释器优先级。
 - Git 的空设备在 Windows 为 `NUL`，POSIX 为 `/dev/null`；仍隔离系统／全局 Git 配置、禁用 hooks/fsmonitor、网络与 lazy fetch。**仅对用户明确选择／此前绑定的仓库根，给本次只读命令传 `-c safe.directory=<根路径>`**，不修改全局配置，不使用 `*`。后续导出仍借用对象库，在插件自有 bare 上下文禁用 filters／attributes，不执行语料脚本。Git 失败显示脱敏后的 stderr 首行；配置取值、URL 与认证内容不显示。

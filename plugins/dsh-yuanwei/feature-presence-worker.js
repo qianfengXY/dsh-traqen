@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {TextDecoder} from 'node:util';
 import {parentPort} from 'node:worker_threads';
 import {samePath} from './platform.js';
-import {assertPrivateFile} from './private-cache.js';
+import {assertPrivateFile,checkedWindowsRoot} from './private-cache.js';
 
 export const FEATURE_BYTES=64*1024*1024;
 const SHA=/^[a-f0-9]{40}$/,BUILD=/^build-[a-zA-Z0-9-]{1,249}$/;
@@ -38,7 +38,9 @@ function json(bytes){return JSON.parse(new TextDecoder('utf-8',{fatal:true}).dec
 export function featurePresence({cache,root,advisory=false}){
   for(const value of [cache,root])if(typeof value!=='string'||!path.isAbsolute(value)||value.length>4096||value.includes('\0'))fail();
   if(typeof advisory!=='boolean')fail();
-  const directory=path.resolve(cache),chain=[[directory,stamp(owned(directory,true),true),true]];
+  const directory=checkedWindowsRoot(cache);
+  if(process.platform==='win32')root=checkedWindowsRoot(root);
+  const chain=[[directory,stamp(owned(directory,true),true),true]];
   const raw=read(path.join(directory,'ai-last-good.json'),2*1024*1024,chain),pointer=json(raw);
   if(!pointer||pointer.version!==1||pointer.root!==root||typeof pointer.sourceCommit!=='string'||typeof pointer.buildId!=='string'||!SHA.test(pointer.sourceCommit)||!BUILD.test(pointer.buildId))fail();
   const build=path.join(directory,pointer.buildId);chain.push([build,stamp(owned(build,true),true),true]);

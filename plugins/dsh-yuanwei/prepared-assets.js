@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
-import { assertPrivateFile } from './private-cache.js';
+import { assertPrivateFile, checkedWindowsRoot } from './private-cache.js';
 import { samePath } from './platform.js';
 
 const PROOFS = ['index.json', 'snapshot-source.json', 'fingerprints.json',
@@ -27,7 +27,13 @@ export async function stagePreparedAssets({ source, destination, cacheRoot, noLi
   try {
     if (typeof source !== 'string' || typeof destination !== 'string' ||
         typeof cacheRoot !== 'string' || typeof noLinks !== 'function') throw new Error();
-    const root = path.resolve(cacheRoot), from = path.resolve(source), to = path.resolve(destination);
+    const raw = path.resolve(cacheRoot), root = checkedWindowsRoot(raw);
+    // Rebase the checked root only; never resolve descendant links away.
+    function rebase(value) {
+      const absolute = path.resolve(value);
+      return absolute.startsWith(raw + path.sep) ? root + absolute.slice(raw.length) : absolute;
+    }
+    const from = rebase(source), to = rebase(destination);
     const inside = value => value.startsWith(root + path.sep);
     if (!inside(from) || !inside(to) || from === to || to.startsWith(from + path.sep) ||
         from.startsWith(to + path.sep)) throw new Error();

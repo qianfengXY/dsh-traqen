@@ -46,7 +46,7 @@ test('simulated Windows tree audit dispatches one read-only native request',asyn
 });
 test('simulated Windows native timeout only tightens and emits fixed budget codes',async()=>{
  const source=await fs.readFile(new URL('../private-cache.js',import.meta.url),'utf8');
- const body=source.slice(source.indexOf('function windowsAcl('),source.indexOf('export function ensurePrivateDirectory')).replace(/const helper=fileURLToPath\([^;]+;/,'const helper="fixture-helper";');
+ const body=source.slice(source.indexOf('function windowsAcl('),source.indexOf('export function checkedWindowsRoot')).replace(/const helper=fileURLToPath\([^;]+;/,'const helper="fixture-helper";');
  const calls=[];let result={status:0,stdout:'private-cache-ok'};
  const run=new Function('windowsEnvironment','windowsPython','spawnSync',body+';return windowsAcl;')(()=>({env:{},directory:'system32'}),()=>({command:'fixture-python',args:[]}),(_command,_args,options)=>{calls.push(options);return result;});
  run('verify-file','fixture',{},99999);assert.equal(calls.at(-1).timeout,20000);
@@ -58,6 +58,6 @@ test('private cache checks retain symbolic-link and hard-link rejection',async t
  const {root,directory}=await fixture(t);ensurePrivateDirectory(directory);
  const file=path.join(directory,'owned.json');await fs.writeFile(file,'synthetic',{flag:'wx',mode:0o600});
  const hard=path.join(directory,'hard.json');await fs.link(file,hard);assert.throws(()=>assertPrivateFile(file),/Private cache/);
- const linked=path.join(root,'directory-link');await fs.symlink(directory,linked,'junction');assert.throws(()=>ensurePrivateDirectory(linked),/Private cache/);
- assert.throws(()=>ensurePrivateDirectory(file),/Private cache/);
+ const linked=path.join(root,'directory-link');await fs.symlink(directory,linked,'junction');assert.throws(()=>ensurePrivateDirectory(linked),process.platform==='win32'?/Ordinary directory required/:/Private cache directory required/);
+ assert.throws(()=>ensurePrivateDirectory(file),process.platform==='win32'?/Ordinary directory required/:/Private cache directory required/);
 });

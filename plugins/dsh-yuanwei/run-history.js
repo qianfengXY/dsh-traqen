@@ -3,7 +3,7 @@ import {renameRetrySync} from './resilience.js';
 import {samePath,directorySyncSupported} from './platform.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {ensurePrivateDirectory} from './private-cache.js';
+import {ensurePrivateDirectory,checkedWindowsRoot} from './private-cache.js';
 import {cleanProjectWarnings} from './project-boundaries.js';
 const LIMIT=200,MAX_BYTES=64*1024*1024;
 const number=v=>Number.isFinite(v)&&v>=0?Math.min(v,Number.MAX_SAFE_INTEGER):null;
@@ -46,7 +46,7 @@ export function makeRunRecord({workspaceId,project,analysis,before={},after={},c
 // Read graph IDs only into task-local memory. Nothing here is serialized to runs.json.
 export function captureTopology(cache,buildId){
  if(!/^build-[a-z0-9-]+$/i.test(buildId??''))return null;let fd;
- try{const directory=path.join(cache,buildId);if(!samePath(fs.realpathSync(directory),directory))return null;fd=fs.openSync(path.join(directory,'index.json'),fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size>64*1024*1024)return null;const index=JSON.parse(fs.readFileSync(fd,'utf8'));if(!Array.isArray(index.nodes)||!Array.isArray(index.edges))return null;const counts=rows=>{const m=new Map();for(const k of rows)m.set(k,(m.get(k)??0)+1);return m;};return{nodes:counts(index.nodes.map(n=>n.id)),edges:counts(index.edges.map(e=>JSON.stringify([e.type,e.source??e.from??e.src,e.target??e.to??e.dst,e.kind??null])))};}catch{return null;}finally{if(fd!==undefined)fs.closeSync(fd);}
+ try{const directory=path.join(checkedWindowsRoot(cache),buildId);if(!samePath(fs.realpathSync(directory),directory))return null;fd=fs.openSync(path.join(directory,'index.json'),fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size>64*1024*1024)return null;const index=JSON.parse(fs.readFileSync(fd,'utf8'));if(!Array.isArray(index.nodes)||!Array.isArray(index.edges))return null;const counts=rows=>{const m=new Map();for(const k of rows)m.set(k,(m.get(k)??0)+1);return m;};return{nodes:counts(index.nodes.map(n=>n.id)),edges:counts(index.edges.map(e=>JSON.stringify([e.type,e.source??e.from??e.src,e.target??e.to??e.dst,e.kind??null])))};}catch{return null;}finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 export function topologyDelta(before,after){
  if(!before||!after)return{nodesAdded:null,nodesRemoved:null,edgesAdded:null,edgesRemoved:null,deltaIsNet:true};
@@ -56,7 +56,7 @@ export function topologyDelta(before,after){
 /** Metadata allowlist only. No analysis request/response, provider settings or audit bodies. */
 export class RunJournal{
  constructor(cache,workspaceId){this.cache=path.resolve(cache);this.workspaceId=workspaceId;this.file=path.join(this.cache,'runs.json');}
- checkDirectory(){if(!samePath(fs.realpathSync(this.cache),this.cache)||!fs.lstatSync(this.cache).isDirectory())throw Error('unsafe history directory');}
+ checkDirectory(){if(process.platform==='win32'){this.cache=checkedWindowsRoot(this.cache);this.file=path.join(this.cache,'runs.json');}if(!samePath(fs.realpathSync(this.cache),this.cache)||!fs.lstatSync(this.cache).isDirectory())throw Error('unsafe history directory');}
  read(){this.checkDirectory();let fd;try{const before=fs.lstatSync(this.file);if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1)throw Error('unsafe history link');fd=fs.openSync(this.file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));const s=fs.fstatSync(fd),after=fs.lstatSync(this.file);if(!s.isFile()||s.nlink!==1||s.size>MAX_BYTES||after.isSymbolicLink()||after.dev!==s.dev||after.ino!==s.ino)throw Error('unsafe history file');const v=JSON.parse(fs.readFileSync(fd,'utf8'));if(v.version!==1||v.workspaceId!==this.workspaceId||!Array.isArray(v.runs)||v.runs.length>LIMIT||v.runs.some(r=>r.workspaceId!==this.workspaceId))throw Error('invalid history');return v;}catch(e){if(e.code==='ENOENT')return{version:1,workspaceId:this.workspaceId,runs:[]};throw e;}finally{if(fd!==undefined)fs.closeSync(fd);}}
  append(record){if(!record)return false;if(record.workspaceId!==this.workspaceId)throw Error('invalid history owner');ensurePrivateDirectory(this.cache);const old=this.read();if(old.runs.some(v=>v.runId===record.runId))return false;const next={version:1,workspaceId:this.workspaceId,runs:[...old.runs,record].slice(-LIMIT)},bytes=JSON.stringify(next);if(Buffer.byteLength(bytes)>MAX_BYTES)throw Error('history too large');const tmp=path.join(this.cache,'runs.'+randomUUID()+'.tmp');let fd;try{fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;renameRetrySync(tmp,this.file);if(directorySyncSupported()){const dir=fs.openSync(this.cache,'r');try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}}return true;}finally{if(fd!==undefined)fs.closeSync(fd);try{fs.unlinkSync(tmp);}catch(e){if(e.code!=='ENOENT')throw e;}}}
 }

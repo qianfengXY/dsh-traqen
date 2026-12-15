@@ -2,7 +2,7 @@ import { MAX_POINTER_BYTES } from './build-retention.js';
 import {watchStages} from './stage-watch.js';
 import {readVerificationReport} from './verify-report.js';
 import {createJavaDiagnosticCollector,saveJavaDiagnosticReceipt} from './java-diagnostics.js';
-import {ensurePrivateDirectory,assertPrivateFile} from './private-cache.js';
+import {ensurePrivateDirectory,assertPrivateFile,checkedWindowsRoot} from './private-cache.js';
 import {readIndexSummary} from './index-summary.js';
 import {scrubEnvironment,scaledTimeout,fileMiB,javaMajor,runtimeJarIdentity,diskHeadroom,pointerBuildIds} from './resilience.js';
 import {writeCodeCheckpoint,findCodeCheckpoint,adoptCodeCheckpoint,readCheckpointSourceRules} from './code-checkpoint.js';
@@ -15,7 +15,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 // Includes analyzer + viewer capabilities; old same-commit graphs remain readable but stale.
 export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1-project-scope-mp-mapper-java21-v1-t87-service-xml-counts-controller-boundary-v1';
 export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql', 'config-values-hidden', 'inferred-framework', 'no-mvc-lifecycle', 'no-jpa-cascade-write', 'static-http-test-links-only'];
@@ -78,7 +78,7 @@ export async function run(command, args, options = {}) {
         const javaFailure = Number.isInteger(code) && code > 0 ? javaDiagnostic?.finish() : null;
         const message = isGit ? `git 执行失败 (${code})：${gitErrorLine(text)}`
           : diagnostic ? `${diagnosticMessage(text)}（诊断：${parsed?.phase??'INTERNAL'}/${parsed?.code??'INTERNAL_FAILURE'}；退出码 ${code}）`
-          : javaFailure ? `Java 执行失败 (${code})；${javaFailure.type}${javaFailure.firstFrame ? '；首个白名单帧 '+javaFailure.firstFrame : ''}`
+          : javaFailure ? `Java 执行失败 (${code})；${javaFailure.type}${javaFailure.pathHint ? '；'+javaFailure.pathHint : ''}${javaFailure.firstFrame ? '；首个白名单帧 '+javaFailure.firstFrame : ''}`
           : `${path.basename(command)} 执行失败 (${code})；未记录输出以保护配置值`;
         const error = new SafeError(message);
         if(javaDiagnostic)error.javaExitCode=code;
@@ -90,8 +90,11 @@ export async function run(command, args, options = {}) {
 }
 // Resolve only .git markers, never repository configuration or build-file contents.
 // Per-command safe.directory must trust the actual repository, not just a selected module.
+async function selectedDirectory(input) {
+  return process.platform==='win32' ? checkedWindowsRoot(input) : fs.realpath(input);
+}
 export async function repositoryRoot(input) {
-  const selected = await fs.realpath(input); let current = selected;
+  const selected = await selectedDirectory(input); let current = selected;
   for (let depth = 0; depth < 128; depth++) {
     try { const marker = await fs.lstat(path.join(current, '.git')); if (marker.isSymbolicLink()) throw new SafeError('Git 元数据不能是符号链接'); return current; }
     catch (error) { if (error instanceof SafeError) throw error; if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error; }
@@ -147,7 +150,7 @@ export function analyzerBudget(javaFiles) {
 }
 export async function validateRoot(input) {
   if (typeof input !== 'string' || !path.isAbsolute(input)) throw new SafeError('请选择绝对路径的工程文件夹');
-  let root = await fs.realpath(input).catch(() => { throw new SafeError('工程文件夹不存在'); });
+  let root = await selectedDirectory(input).catch(() => { throw new SafeError('工程文件夹不存在'); });
   if (!(await fs.stat(root)).isDirectory()) throw new SafeError('请选择文件夹');
   const gitRoot = await fs.realpath(await git(root,'rev-parse','--show-toplevel'));
   const head = await git(root,'rev-parse','--verify','HEAD^{commit}');
@@ -163,7 +166,7 @@ export async function validateRoot(input) {
     if (!candidates.length) throw new SafeError('此仓库未找到已提交的 Java 工程根（Maven / Gradle）');
     const depth = Math.min(...candidates.map(name=>name.split('/').length)); candidates=candidates.filter(name=>name.split('/').length===depth).sort();
     if (candidates.length !== 1) { const error=new SafeError('仓库包含多个 Java 工程根，请明确选择：'+candidates.join('、')); error.projectCandidates=candidates.slice(0,64).map(name=>({label:name,root:path.join(gitRoot,...name.split('/'))})); throw error; }
-    projectSubdir=candidates[0];const expected=path.join(gitRoot,...projectSubdir.split('/'));root=await fs.realpath(expected);
+    projectSubdir=candidates[0];const expected=path.join(gitRoot,...projectSubdir.split('/'));root=await selectedDirectory(expected);
     if (!samePath(root,expected)) throw new SafeError('自动发现的 Java 工程目录不能经过符号链接');
   }
   const prefix=projectSubdir?projectSubdir+'/':'';
@@ -233,14 +236,17 @@ export async function parseGraph({ root, commit, cache, signal, onProgress=()=>{
   const java = javaSpec.home && await exists(javaSpec.home) ? javaSpec.home : await exists(localJava) ? localJava : javaSpec.fallback;
   let metadataPath = path.join(dest, 'project-metadata.json');
   const jar = path.join(PACKAGE, 'runtime', 'traqen-java.jar');
-  if (!await exists(jar)) throw new SafeError('缺少分析器，请运行 prepare-runtime.py 后重试（不需要重启 DSH）');
   // Fail in seconds, not after hours: a damaged analyzer or an old JDK can never produce a valid graph.
   const runtimeIdentity = await runtimeJarIdentity(path.join(PACKAGE, 'runtime'));
-  if (!runtimeIdentity.ok) throw new SafeError('分析器文件与清单不一致（可能更新中断或文件损坏）；请重新运行 prepare-runtime.py 后重试');
+  if (!runtimeIdentity.ok) throw Object.assign(new SafeError(runtimeIdentity.message), {code:runtimeIdentity.code});
   // T89 code-stage checkpoint: adopt a finished, unpublished Java index for this exact
   // root/commit/profile/analyzer instead of re-parsing after a later step failed.
   const sourceRules = path.join(PACKAGE, 'source-rules.json');
-  const {value:configuredRules,sha256:sourceRulesSha256} = await readCheckpointSourceRules();
+  const {value:configuredRules,sha256:sourceRulesSha256} = await readCheckpointSourceRules().catch(error => {
+    if (process.platform !== 'win32') throw error;
+    const reason = error?.code === 'INSTALL_REPARSE' ? '存在符号链接、目录联接或重解析点' : '路径、读取或格式检查失败';
+    throw Object.assign(new SafeError(`无法安全确认 source-rules.json：${reason}`), {code:'INSTALL_RULES_UNVERIFIED'});
+  });
   const checkpointIdentity = { root, gitRoot:source.gitRoot, projectSubdir:source.projectSubdir, commit, profile: ANALYSIS_PROFILE, jarSha256: runtimeIdentity.jarSha256, sourceRulesSha256 };
   let resumed = null, checkpointRestoreMiss = null, checkpointSourceBuildId = null;
   if (!experimentalEngine && !forceFull) {

@@ -8,7 +8,7 @@ import {featurePresence} from '../feature-presence-worker.js';
 import {FRONTEND_VERSION,refreshNoticeScript} from '../client-delivery.js';
 const source=fs.readFileSync(new URL('../client.js',import.meta.url),'utf8');
 test('large grouped publication pointer remains visible, but pointer budget stays bounded',t=>{
- const cache=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'t88-ui-'))),root=path.join(cache,'repo'),buildId='build-test';fs.mkdirSync(root);fs.mkdirSync(path.join(cache,buildId));
+ const cache=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'t88-ui-'))),root=path.join(cache,'repo'),buildId='build-test';fs.mkdirSync(root);fs.mkdirSync(path.join(cache,buildId));
  t.after(()=>{assert.ok(path.basename(cache).startsWith('t88-ui-'));fs.rmSync(cache,{recursive:true,force:true});});
  const file=path.join(cache,'ai-last-good.json'),commit='a'.repeat(40);
  fs.writeFileSync(file,JSON.stringify({version:1,root,buildId,sourceCommit:commit,progress:'x'.repeat(90000)}),{mode:0o600});

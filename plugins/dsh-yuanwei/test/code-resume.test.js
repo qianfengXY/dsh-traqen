@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import fsSync, { constants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
@@ -41,10 +41,49 @@ async function fixture(t) {
   const pointer = path.join(state.cache, 'last-good.json'); await fs.writeFile(pointer, JSON.stringify(saved));
   await assets(path.join(state.cache, buildId), root, state.desiredCommit, identity);
   Object.assign(state, saved, { graphPath, state: 'current' });
-  t.after(async () => { engine.dispose(); await state.task; assert.equal(await fs.realpath(directory), directory); assert.ok(path.basename(directory).startsWith('yuanwei-code-resume-')); await fs.rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { engine.dispose(); await state.task; assert.equal(await fs.realpath(directory), directory); assert.ok(path.basename(directory).startsWith('yuanwei-code-resume-')); await fs.rm(directory, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }); });
   const run = async (forceFull = false) => { const preview = await engine.preview(state, selection, false, true, forceFull); await engine.analyze(state, selection, preview.confirmation); await state.task; return preview; };
   return { engine, state, events, run, root, pointer, graphPath, saved, builds: () => builds };
 }
+
+for (const fail of [false, true]) test(`T104 reuse drains pointer reader before ${fail ? 'diagnostics' : 'final publication'}`, async t => {
+  const { engine, state, pointer } = await fixture(t);
+  const rename = fsSync.renameSync;
+  let writes = 0, reading = false, overlap = false;
+  t.mock.method(fsSync, 'renameSync', (from, to) => {
+    if (to === pointer) { writes++; overlap ||= reading; }
+    return rename(from, to);
+  });
+  // Model an outstanding prune whose file closes only when the engine joins it.
+  engine.prune = () => {
+    if (writes !== 1) return Promise.resolve([]);
+    reading = true;
+    state.pruning = { then(done) { reading = false; state.pruning = null; done([]); } };
+    return state.pruning;
+  };
+  if (fail) engine.machineLock = { acquire: async () => async () => { throw Error('fixture after publication'); } };
+  const preview = await engine.preview(state, null, false, false);
+  assert.equal(preview.codeReused, true);
+  await engine.analyze(state, null, preview.confirmation); await state.task;
+  assert.equal(writes, 2); assert.equal(overlap, false);
+  assert.equal(JSON.parse(await fs.readFile(pointer)).analysis.state, fail ? 'failed' : 'ready');
+});
+
+test('T104 denied pointer replacement reports category and removes both temps', async t => {
+  const { engine, state, pointer } = await fixture(t);
+  const rename = fsSync.renameSync;
+  let published;
+  t.mock.method(fsSync, 'renameSync', (from, to) => {
+    if (to === pointer && published) throw Object.assign(Error(`private ${pointer}`), { code: 'EPERM' });
+    rename(from, to);
+    if (to === pointer) published = fsSync.readFileSync(pointer);
+  });
+  const preview = await engine.preview(state, null, false, false);
+  await engine.analyze(state, null, preview.confirmation); await state.task;
+  assert.equal(engine.status(state).analysis.error.message, '图缓存指针被占用或访问被拒绝；本阶段未发布');
+  assert.deepEqual(await fs.readFile(pointer), published);
+  assert.deepEqual((await fs.readdir(state.cache)).filter(name => name.endsWith('.tmp')), []);
+});
 
 test('same-commit default resumes missing features without build; forks and verifies every publication', async t => {
   const h = await fixture(t), preview = await h.run();
@@ -239,15 +278,15 @@ test('aliases above the owned cache boundary remain valid', async t => {
   h.state.graphPath = path.join(h.state.cache, h.state.buildId, 'view.html');
   assert.equal((await h.engine.codePlan(h.state)).codeReused, true);
 });
-async function simulatedValidator({ nativeCheck = () => {}, nativeTreeCheck = () => {}, filesystem = fs, platform = 'win32', entryPoint = 'validateCodeAssets', packageRoot = fileURLToPath(new URL('../', import.meta.url)), maxTotalBytes, maxEntries, clock = performance, yieldControl = yieldTurn } = {}) {
+async function simulatedValidator({ installCheck = () => {}, nativeCheck = () => {}, nativeTreeCheck = () => {}, filesystem = fs, platform = 'win32', entryPoint = 'validateCodeAssets', packageRoot = fileURLToPath(new URL('../', import.meta.url)), maxTotalBytes, maxEntries, clock = performance, yieldControl = yieldTurn } = {}) {
   const source = await fs.readFile(new URL('../code-assets.js', import.meta.url), 'utf8');
-  let body = source.replace(/^import .*;\n/gm, '').replace(/^export \{.*\};\n/gm, '').replace(/^const PACKAGE = .*;\n/m, '').replaceAll('export async function', 'async function').replaceAll('export function', 'function');
+  let body = source.replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace(/^export \{.*\};\n/gm, '').replace(/^const PACKAGE = .*;\n/m, '').replaceAll('export async function', 'async function').replaceAll('export function', 'function');
   // Test-only lowering by source injection; production exposes no cap override.
   if (maxTotalBytes !== undefined) { assert.ok(maxTotalBytes < 1024 ** 3); body = body.replace('const MAX_TOTAL_BYTES = 1024n * 1024n * 1024n;', `const MAX_TOTAL_BYTES = ${maxTotalBytes}n;`); }
   if (maxEntries !== undefined) { assert.ok(maxEntries < 100000); body = body.replace('const MAX_ENTRIES = 100000;', `const MAX_ENTRIES = ${maxEntries};`); }
-  return new Function('fs', 'constants', 'path', 'createHash', 'isDeepStrictEqual', 'samePath', 'assertPrivateFileAsync', 'assertNoReparseTreeAsync', 'process', 'PACKAGE', 'performance', 'yieldTurn', body + `\nreturn ${entryPoint};`)(
+  return new Function('fs', 'constants', 'path', 'createHash', 'isDeepStrictEqual', 'samePath', 'assertPrivateFileAsync', 'assertNoReparseTreeAsync', 'process', 'PACKAGE', 'performance', 'yieldTurn', 'assertInstallFileAsync', body + `\nreturn ${entryPoint};`)(
     filesystem, { ...constants, O_NOFOLLOW: undefined, O_NONBLOCK: undefined }, path, createHash, isDeepStrictEqual,
-    (a, b) => path.resolve(a) === path.resolve(b), nativeCheck, nativeTreeCheck, { platform }, packageRoot, clock, yieldControl);
+    (a, b) => path.resolve(a) === path.resolve(b), nativeCheck, nativeTreeCheck, { platform }, packageRoot, clock, yieldControl, installCheck);
 }
 test('snapshot canonical digest yields while sorting and serializing Unicode rows', async () => {
   const rows = Array.from({ length: 1024 }, (_, i) => [`src/main/java/${['😀', '中', '\\uE000', 'A'][i % 4]}${1024 - i}.java`, hash(String(i))]);
@@ -413,4 +452,24 @@ test('cancelled feature phase resumes code and retry limits paid work to unfinis
   h.engine.ai.draft = async (_state, result, _selection, opts) => { assert.deepEqual(opts.onlyGroupIds, ['failed']); assert.deepEqual(opts.protectedCacheKeys, ['keep']); return { version: 1, root: h.root, buildId: result.buildId, sourceCommit: h.state.desiredCommit }; };
   await h.engine.analyze(h.state, selection, retry.confirmation); await h.state.task;
   assert.equal(h.state.analysis.state, 'ready'); assert.equal(h.builds(), 0); assert.equal(await fs.readFile(h.graphPath, 'utf8'), 'IMMUTABLE');
+});
+
+test('T102 package reader boundary', async t => {
+  const packageRoot = await fs.mkdtemp(path.join(os.tmpdir(), 't102-package-'));
+  t.after(() => fs.rm(packageRoot, {recursive:true,force:true}));
+  const runtime = path.join(packageRoot,'runtime'); await fs.mkdir(runtime);
+  const jar = path.join(runtime,'traqen-java.jar'); await fs.writeFile(jar,'ABC');
+  await fs.writeFile(path.join(runtime,'manifest.json'),JSON.stringify({analyzerVersion:'fixture',jarSha256:hash('ABC')}));
+  const seen = [];
+  const {reader,currentAnalyzerIdentity} = await simulatedValidator({packageRoot, entryPoint:'({reader,currentAnalyzerIdentity})',
+    nativeCheck:() => assert.fail('private ACL on installation'), installCheck:(root,file) => {
+      assert.equal(root,packageRoot); seen.push(path.basename(file));
+      if (file.endsWith('scope_signatures.py')) throw Error('reparse');
+    }});
+  assert.equal((await currentAnalyzerIdentity()).jarSha256,hash('ABC'));
+  await fs.writeFile(jar,'ABD'); await assert.rejects(currentAnalyzerIdentity(),/Code assets rejected/);
+  const owned = await reader(packageRoot,false), rules = path.join(packageRoot,'source-rules.json');
+  await fs.writeFile(rules,'{}'); await owned.json(rules);
+  await assert.rejects(owned.read(path.join(packageRoot,'scope_signatures.py')),/reparse/);
+  assert.deepEqual(new Set(seen),new Set(['manifest.json','traqen-java.jar','source-rules.json','scope_signatures.py']));
 });

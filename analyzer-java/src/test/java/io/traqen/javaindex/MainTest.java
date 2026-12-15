@@ -17,6 +17,35 @@ class MainTest {
     private String[] args(Path repo, Path out) {
         return new String[]{"index", "--repo-root", repo.toString(), "--scan-root", "src/main/java", "--out", out.toString()};
     }
+    @Test void workspaceAliasAllowsNewOutput() throws Exception {
+        boolean windows = java.io.File.separatorChar == '\\';
+        Path raw = windows ? Files.createTempDirectory(Path.of(System.getenv("TEMP")), "T103-") : directory();
+        Path real = raw.toRealPath();
+        Path alias = windows ? Path.of(raw.toString().toLowerCase(Locale.ROOT))
+                : Files.createSymbolicLink(directory().resolve("alias"), real);
+        Path output = (windows ? alias : real).resolve("new/index.json");
+        assertEquals(real.resolve("new/index.json"), Main.validateOutput(real.resolve("repo"), alias.toRealPath(), output, List.of(), null));
+        assertFalse(Files.exists(output.getParent()));
+        if (windows) Files.delete(raw);
+    }
+
+    @Test void rejectsOutsideAndInternalLinkWithSafeReason() throws Exception {
+        Path workspace = directory().toRealPath(), repo = Files.createDirectory(workspace.resolve("repo"));
+        Path link = Files.createSymbolicLink(workspace.resolve("link"), Files.createDirectory(workspace.resolve("internal")));
+        Path input = Files.writeString(workspace.resolve("input"), "keep");
+        var cases = Map.of(directory().resolve("out"), "OUTSIDE", link.resolve("out"), "LINK",
+                workspace.resolve("corpus/out"), "CORPUS", repo.resolve("out"), "SOURCE",
+                workspace.resolve("Keep.JAVA"), "SOURCE", input, "INPUT");
+        for (var item : cases.entrySet()) {
+            IOException failure = assertThrows(IOException.class,
+                    () -> Main.validateOutput(repo, workspace, item.getKey(), List.of(input), input));
+            var bytes = new java.io.ByteArrayOutputStream();
+            Main.printSafeFailure(failure, new java.io.PrintStream(bytes));
+            assertEquals("java.io.IOException: TRAQEN_PATH_" + item.getValue(), bytes.toString().lines().findFirst().orElseThrow());
+            assertFalse(bytes.toString().contains(workspace.toString()));
+        }
+    }
+
     @Test void rejectsInvalidAndDuplicateArguments() {
         assertThrows(IllegalArgumentException.class, () -> Main.run(new String[0]));
         assertThrows(IllegalArgumentException.class, () -> Main.run(new String[]{"wrong"}));

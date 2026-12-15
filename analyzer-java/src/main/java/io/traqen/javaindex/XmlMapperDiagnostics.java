@@ -23,7 +23,7 @@ final class XmlMapperDiagnostics {
 
     static Metadata read(Path path, Path snapshot, Path workspace, String commit) throws IOException {
         try {
-            Path file = path.toAbsolutePath().normalize(), allowed = workspace.toRealPath(), root = snapshot.toRealPath();
+            Path file = WorkspacePaths.absolute(path, "Metadata"), allowed = workspace.toRealPath(), root = snapshot.toRealPath();
             if (!file.startsWith(allowed) || file.startsWith(root)) throw invalid();
             Path current = allowed;
             for (Path part : allowed.relativize(file)) {

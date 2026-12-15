@@ -12,8 +12,8 @@ import {decorateViewArtifact,decorateViewer} from '../view-preferences.js';
 
 const limits={legacyBudget:64,packedBudget:256};
 function fixture(t,body='<html><head></head><body>中文</body></html>'){
-  const cache=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'t88-view-'))),directory=path.join(cache,'build-one');
-  fs.mkdirSync(directory,{mode:0o700});t.after(()=>{assert.equal(fs.realpathSync(cache),cache);assert.ok(path.basename(cache).startsWith('t88-view-'));fs.rmSync(cache,{recursive:true,force:true});});
+  const cache=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'t88-view-'))),directory=path.join(cache,'build-one');
+  fs.mkdirSync(directory,{mode:0o700});t.after(()=>{assert.equal(fs.realpathSync.native(cache),cache);assert.ok(path.basename(cache).startsWith('t88-view-'));fs.rmSync(cache,{recursive:true,force:true});});
   const html=path.join(directory,'view.html'),receipt=path.join(directory,VIEW_RECEIPT_NAME);
   fs.writeFileSync(html,body,{mode:0o600});
   const proof=()=>({version:1,format:'packed-v2',bytes:Buffer.byteLength(body),sha256:createHash('sha256').update(body).digest('hex')});

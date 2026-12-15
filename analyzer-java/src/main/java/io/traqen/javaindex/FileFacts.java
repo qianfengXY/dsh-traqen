@@ -25,10 +25,8 @@ final class FileFacts {
         Path workspace=Path.of(System.getProperty("traqen.workspace",System.getProperty("user.dir"))).toRealPath();
         Path root=checked(Path.of(options.get("--repo-root")),workspace);
         Path input=checked(Path.of(options.get("--files-file")),workspace);
-        Path output=Path.of(options.get("--out")).toAbsolutePath().normalize();
+        Path output=Main.validateOutput(root,workspace,Path.of(options.get("--out")),List.of(input),null);
         checked(output.getParent(),workspace);
-        if(output.startsWith(root)||output.startsWith(workspace.resolve("corpus"))||output.equals(input)||Files.isSymbolicLink(output))
-            throw new IOException("Facts output must not overwrite source/input");
         JsonNode names=JSON.readTree(Files.readString(input));
         if(!names.isArray())throw new IOException("Files must be an array");
         SortedMap<String,Object> result=new TreeMap<>();
@@ -47,7 +45,7 @@ final class FileFacts {
         Main.writeAtomically(output,IndexDocument.bytes(object("files",result)));
     }
     private static Path checked(Path path,Path root)throws IOException {
-        path=path.toAbsolutePath().normalize();
+        path=WorkspacePaths.absolute(path,"Input");
         if(!path.startsWith(root))throw new IOException("Path outside authorized root");
         Path p=root;
         for(Path part:root.relativize(path)){p=p.resolve(part);if(Files.isSymbolicLink(p))throw new IOException("Symbolic links forbidden");}

@@ -173,3 +173,14 @@ test('first allowlisted frame scanning is bounded to 16 contiguous valid frames'
     assert.deepEqual(collect(`${OOM}\n${unknown}${frame(symbol)}\n${frame(MAIN)}`), {type: OOM, firstFrame: symbol});
   }
 });
+
+test('T103 only exact owned path codes produce fixed hints', () => {
+  const symbol = 'io.traqen.javaindex.Main.validateOutput';
+  const header = 'java.io.IOException: TRAQEN_PATH_';
+  for (const [code, hint] of [['OUTSIDE', '路径不在工作区内'], ['LINK', '路径含符号链接或目录联接'], ['INPUT', '输出不能覆盖输入文件']]) {
+    assert.deepEqual(collect(`${header}${code}\r\n${frame(symbol)}\r\n`),
+      {type:'java.io.IOException', firstFrame:symbol, pathHint:hint});
+  }
+  assert.deepEqual(collect(`${header}LINK ${SECRET} /private/path\n${frame(symbol)}`),
+    {type:'java.io.IOException', firstFrame:symbol});
+});
