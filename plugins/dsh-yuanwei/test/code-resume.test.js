@@ -85,6 +85,25 @@ test('T104 denied pointer replacement reports category and removes both temps', 
   assert.deepEqual((await fs.readdir(state.cache)).filter(name => name.endsWith('.tmp')), []);
 });
 
+for (const forceFull of [true, false]) test(`T110 v3 without a tree previews rebuild without staging stale inputs (forceFull=${forceFull})`, async t => {
+  const { engine, state, graphPath, builds } = await fixture(t);
+  const { AIFeatureService } = await import('../ai-features.js');
+  engine.ai = new AIFeatureService({ cacheRoot: engine.cacheRoot,
+    llm: { stream: () => assert.fail('preview called model') }, runner: () => assert.fail('prepared v3') });
+  const file = path.join(path.dirname(graphPath), 'fingerprints-manifest.json');
+  const manifest = JSON.parse(await fs.readFile(file));
+  manifest.version = 3;
+  for (const key of ['sourceIdentity','sourceRulesSha256','snapshotSourceSha256','snapshotSha256','fileFactsSha256']) delete manifest[key];
+  await fs.writeFile(file, JSON.stringify(manifest));
+  state.publishedScale = { httpEndpoints: 3, scheduledJobs: 1 };
+  const preview = await engine.preview(state, selection, false, true, forceFull);
+  assert.equal(preview.codeReused, false);
+  assert.equal(preview.willCallModel, true);
+  assert.deepEqual(preview.generationPlan, { mode: 'scale', estimatedCalls: 5 });
+  assert.equal(builds(), 0);
+  assert.deepEqual(JSON.parse(await fs.readFile(file)), manifest);
+});
+
 test('same-commit default resumes missing features without build; forks and verifies every publication', async t => {
   const h = await fixture(t), preview = await h.run();
   assert.equal(preview.codeReused, true); assert.equal(preview.willCallModel, true);

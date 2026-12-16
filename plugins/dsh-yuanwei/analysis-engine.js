@@ -272,7 +272,10 @@ export class WorkspaceEngine {
     if (plan.retryFailed && !plan.codeReused) throw new SafeError('代码图分析器身份已变化或无法确认；请先完成全量重新分析，再重试失败组');
     const chosen = plan.willCallModel ? await (typeof selection === 'function' ? selection() : selection) : null;
     if (plan.willCallModel && !chosen) throw new SafeError('模型目录暂不可用');
-    const generationPlan = plan.willCallModel && typeof this.ai?.estimatePlan === 'function' && (!plan.autoFeatureUpdate||!plan.incrementalAnalysis) ? await this.ai.estimatePlan(state, chosen,plan.autoFeatureUpdate?'update':plan.featureMode, {scaleOnly:plan.treeUnavailable && !plan.codeReused}) : null;
+    // A matching commit alone does not authorize staging the published bundle
+    // (e.g. pre-v4, or forceFull skipped validation). Prepare after rebuilding.
+    const scaleOnly = !plan.codeReused && (plan.treeUnavailable || state.analyzedCommit === commit);
+    const generationPlan = plan.willCallModel && typeof this.ai?.estimatePlan === 'function' && (!plan.autoFeatureUpdate||!plan.incrementalAnalysis) ? await this.ai.estimatePlan(state, chosen,plan.autoFeatureUpdate?'update':plan.featureMode, {scaleOnly}) : null;
     if(generationPlan?.blocked)throw new SafeError(generationPlan.estimateNote);
     let changedJavaFiles=null;if(state.analyzedCommit){try{changedJavaFiles=(await git(state.root,'diff','--name-only','-z',state.analyzedCommit,commit,'--','*.java')).split('\0').filter(Boolean).length;}catch{}}
     const scope=plan.treeUnavailable?{}:scopedAnalysis(state),counts=scope.featureSummary??{},current=state.analyzedCommit===commit;
