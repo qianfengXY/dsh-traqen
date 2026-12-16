@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import re
 import stat
+from code_index import _same_open, _stamp
 from owned_inputs import RawIndex, hash_owned
 from snapshot import repository_prefix
 
@@ -103,11 +104,6 @@ def _owned(value, boundary, *, directory=False):
     return current
 
 
-def _stamp(info):
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
 def _read(value, boundary, limit=64 * 1024 * 1024):
     path = _owned(value, boundary)
     before = path.lstat()
@@ -116,12 +112,13 @@ def _read(value, boundary, limit=64 * 1024 * 1024):
     fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) |
                  getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(fd, 'rb') as stream:
-        if _stamp(os.fstat(stream.fileno())) != _stamp(before):
+        opened = os.fstat(stream.fileno())
+        if _linked(opened) or not _same_open(before, opened):
             _reject()
         data = stream.read(limit + 1)
         if len(data) > limit:
             _reject()
-        if _stamp(os.fstat(stream.fileno())) != _stamp(before):
+        if _stamp(os.fstat(stream.fileno())) != _stamp(opened):
             _reject()
     if _stamp(path.lstat()) != _stamp(before):
         _reject()

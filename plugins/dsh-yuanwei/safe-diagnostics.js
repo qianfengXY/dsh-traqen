@@ -14,8 +14,10 @@ export const DIAGNOSTIC_PHASES = Object.freeze([
 export const DIAGNOSTIC_CODES = Object.freeze([
   'CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING', 'STORAGE_FULL',
   'INPUT_INVALID', 'ENCODING_FAILED', 'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED',
-  'IO_FAILED', 'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE',
+  'IO_FAILED', 'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE', 'CODE_INDEX_IDENTITY',
 ]);
+const modules = new Set('product_incremental group_bridge pending_projection code_index owned_inputs fingerprint_bundle ai_bridge analysis_bridge feature_groups feature_reuse snapshot'.split(' '));
+const kinds = new Set('CodeIndexIdentityError CodeIndexLimitError CodeIndexError ValueError TypeError KeyError RuntimeError PermissionError FileNotFoundError OSError TimeoutExpired CalledProcessError JSONDecodeError UnicodeDecodeError OverflowError RecursionError BundleValidationError Exception'.split(' '));
 const phases = new Set(DIAGNOSTIC_PHASES), codes = new Set(DIAGNOSTIC_CODES);
 const phaseLabels = Object.freeze({
   CODE_VERIFY: '代码校验', CODE_RENDER: '代码图谱渲染', AI_PREPARE: 'AI分析准备',
@@ -23,6 +25,7 @@ const phaseLabels = Object.freeze({
   STAGE_WRITE: '进度记录', INTERNAL: '分析',
 });
 const codeMessages = Object.freeze({
+  CODE_INDEX_IDENTITY: '代码索引被拒绝（文件身份不一致）。',
   CODE_INDEX_TOO_LARGE: '本地代码图超过256 MiB处理上限；请选择更小的工程范围，原结果保持不变。',
   CACHE_ACCESS_DENIED: '缓存访问被拒绝；请重试，若持续发生请检查访问权限。',
   CACHE_SHARING_BUSY: '缓存文件正被占用；请稍后重试。',
@@ -47,18 +50,24 @@ export function parseDiagnostic(stderr) {
   let value;
   try { value = JSON.parse(payload); } catch { return null; }
   if (value === null || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).length !== 3
       || !Object.hasOwn(value, 'version') || !Object.hasOwn(value, 'phase')
       || !Object.hasOwn(value, 'code') || value.version !== 1
       || !phases.has(value.phase) || !codes.has(value.code)) return null;
   // Canonical equality also rejects duplicate keys, added whitespace, escaped
   // spellings, arbitrary fields and multiple markers; JSON.parse alone does not.
   const safe = { version: 1, phase: value.phase, code: value.code };
+  if (Object.hasOwn(value, 'kind')) {
+    if (!kinds.has(value.kind) || !modules.has(value.module) ||
+        !Number.isInteger(value.line) || value.line < 1 || value.line > 99999) return null;
+    Object.assign(safe, {kind: value.kind, module: value.module, line: value.line});
+  }
   if (JSON.stringify(safe) !== payload) return null;
   return Object.freeze(safe);
 }
 
 export function diagnosticMessage(stderr) {
   const value = parseDiagnostic(stderr);
-  return value ? `${phaseLabels[value.phase]}失败：${codeMessages[value.code]}` : GENERIC_MESSAGE;
+  if (!value) return GENERIC_MESSAGE;
+  const frame = value.kind ? `（${value.kind} · ${value.module}:${value.line}）` : '';
+  return `${phaseLabels[value.phase]}失败：${codeMessages[value.code]}${frame}`;
 }

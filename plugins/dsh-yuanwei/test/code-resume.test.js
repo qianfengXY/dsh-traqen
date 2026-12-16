@@ -1,3 +1,4 @@
+import { sameOpen } from '../open-identity.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -303,7 +304,7 @@ async function simulatedValidator({ installCheck = () => {}, nativeCheck = () =>
   // Test-only lowering by source injection; production exposes no cap override.
   if (maxTotalBytes !== undefined) { assert.ok(maxTotalBytes < 1024 ** 3); body = body.replace('const MAX_TOTAL_BYTES = 1024n * 1024n * 1024n;', `const MAX_TOTAL_BYTES = ${maxTotalBytes}n;`); }
   if (maxEntries !== undefined) { assert.ok(maxEntries < 100000); body = body.replace('const MAX_ENTRIES = 100000;', `const MAX_ENTRIES = ${maxEntries};`); }
-  return new Function('fs', 'constants', 'path', 'createHash', 'isDeepStrictEqual', 'samePath', 'assertPrivateFileAsync', 'assertNoReparseTreeAsync', 'process', 'PACKAGE', 'performance', 'yieldTurn', 'assertInstallFileAsync', body + `\nreturn ${entryPoint};`)(
+  return new Function('sameOpen', 'fs', 'constants', 'path', 'createHash', 'isDeepStrictEqual', 'samePath', 'assertPrivateFileAsync', 'assertNoReparseTreeAsync', 'process', 'PACKAGE', 'performance', 'yieldTurn', 'assertInstallFileAsync', body + `\nreturn ${entryPoint};`)(sameOpen,
     filesystem, { ...constants, O_NOFOLLOW: undefined, O_NONBLOCK: undefined }, path, createHash, isDeepStrictEqual,
     (a, b) => path.resolve(a) === path.resolve(b), nativeCheck, nativeTreeCheck, { platform }, packageRoot, clock, yieldControl, installCheck);
 }

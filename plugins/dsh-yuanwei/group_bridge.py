@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local deterministic group verifier/composer. No network or model client."""
-import argparse
+from diagnostics import DiagnosticArgumentParser, diagnostic_marker
 import json
 import sys
 import time
@@ -10,15 +10,15 @@ import feature_groups as groups
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = DiagnosticArgumentParser()
     p.add_argument('command', choices=('verify', 'compose', 'verify-tree', 'verify-batch'))
     for flag in ('index', 'snapshot', 'out', 'cache-root', 'input', 'repo', 'result'):
         p.add_argument('--' + flag, required=True)
     for flag in ('group', 'response', 'aggregation'):
         p.add_argument('--' + flag)
     p.add_argument('--expected-commit', required=True)
-    args = p.parse_args()
     try:
+        args = p.parse_args()
         _generate, plugin, index_path, _snapshot, out, cache = ai.authorized(args)
         input_path = plugin._inside(args.input, cache)
         if input_path.parent != index_path.parent:
@@ -64,8 +64,8 @@ def main():
             ai.atomic_json(result_path, result)
         print(json.dumps({'ok': True, 'groups': len(result)} if args.command == 'verify-batch' else result if args.command == 'compose' else {k: v for k, v in result.items() if k not in ('features', 'anchors', 'unassigned')}, ensure_ascii=False))
         return 0
-    except Exception:
-        print('Grouped feature verification failed; no model/source/configuration values logged.', file=sys.stderr)
+    except Exception as error:
+        print(diagnostic_marker(error, 'AI_PREPARE', location=True), file=sys.stderr)
         return 2
 
 

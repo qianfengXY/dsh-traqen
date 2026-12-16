@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import fs from 'node:fs/promises';
 import {constants} from 'node:fs';
 import path from 'node:path';
@@ -20,11 +21,12 @@ export async function readOwnedJson(file,cacheRoot,limit){
  for(const [,s]of chain.slice(0,-1))if(!s.isDirectory())fail();
  const handle=await fs.open(current,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
  try{
-  if(stamp(await handle.stat())!==stamp(before))fail();
+  const opened=await handle.stat();
+  if(!sameOpen(before,opened))fail();
   const hash=createHash('sha256'),chunks=[],decoder=new TextDecoder('utf-8',{fatal:true});let total=0;
   for await(const chunk of handle.createReadStream({autoClose:false,highWaterMark:65536})){total+=chunk.length;if(total>limit)fail();hash.update(chunk);chunks.push(decoder.decode(chunk,{stream:true}));}
   chunks.push(decoder.decode());
-  if(stamp(await handle.stat())!==stamp(before))fail();
+  if(stamp(await handle.stat())!==stamp(opened))fail();
   for(const [p,s]of chain){const after=await fs.lstat(p);if(after.isSymbolicLink()||after.dev!==s.dev||after.ino!==s.ino||after.mode!==s.mode)fail();}
   if(stamp(await fs.lstat(current))!==stamp(before))fail();
   return {value:JSON.parse(chunks.join('')),sha256:hash.digest('hex')};

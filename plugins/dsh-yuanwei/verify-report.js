@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -99,7 +100,7 @@ export function readVerificationReport(options) {
     fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
     const opened = fs.fstatSync(fd, { bigint: true });
     check(opened, false);
-    if (!equal(stamp(opened), identity)) reject();
+    if (!sameOpen(original, opened)) reject();
     recheck();
     // At most receipt.bytes + one sentinel byte, never an unbounded readFile.
     const bytes = Buffer.alloc(receipt.bytes + 1);
@@ -109,7 +110,7 @@ export function readVerificationReport(options) {
       if (!n) break;
       total += n;
     }
-    if (total !== receipt.bytes || !equal(stamp(fs.fstatSync(fd, { bigint: true })), identity)) reject();
+    if (total !== receipt.bytes || !equal(stamp(fs.fstatSync(fd, { bigint: true })), stamp(opened))) reject();
     recheck();
     const content = bytes.subarray(0, total);
     if (createHash('sha256').update(content).digest('hex') !== receipt.sha256) reject();

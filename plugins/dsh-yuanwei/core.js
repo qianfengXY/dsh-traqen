@@ -15,7 +15,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 // Includes analyzer + viewer capabilities; old same-commit graphs remain readable but stale.
 export const ANALYSIS_PROFILE = 'source-v2-framework-inference-landing-v1-brand-v3-line-paths-jpa-mockmvc-v1-mp-service-v1-generic-rules-v1-project-scope-mp-mapper-java21-v1-t87-service-xml-counts-controller-boundary-v1';
 export const ANALYSIS_LIMITS = ['source-only', 'no-dependency-jars', 'no-xml-sql', 'config-values-hidden', 'inferred-framework', 'no-mvc-lifecycle', 'no-jpa-cascade-write', 'static-http-test-links-only'];
@@ -25,7 +25,7 @@ const SHA = /^[a-f0-9]{40}$/;
 const OWNED_PYTHON_DIAGNOSTIC = Symbol('owned-python-diagnostic');
 const OWNED_JAVA_DIAGNOSTIC = Symbol('owned-java-diagnostic');
 const OWNED_JAVA_VERSION = Symbol('owned-java-version');
-const DIAGNOSTIC_BRIDGES = new Set(['analysis_bridge.py','ai_bridge.py']);
+const DIAGNOSTIC_BRIDGES = new Set(['analysis_bridge.py','ai_bridge.py','product_incremental.py','group_bridge.py','pending_projection.py']);
 async function admitsPythonDiagnostic(args) {
   if (typeof args[0] !== 'string') return false;
   const name = path.basename(args[0]);

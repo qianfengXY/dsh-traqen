@@ -29,6 +29,10 @@ class CodeIndexError(ValueError):
     """Non-value-bearing rejection of an unsafe or invalid local code index."""
 
 
+class CodeIndexIdentityError(CodeIndexError):
+    """A path or descriptor changed during index access."""
+
+
 class CodeIndexLimitError(CodeIndexError):
     """The input exceeds the fixed code-index byte budget."""
 
@@ -56,9 +60,18 @@ def _linked(info):
         getattr(info, 'st_file_attributes', 0) & 0x400)
 
 
-def _stamp(info):
+_WINDOWS = os.name == 'nt'
+
+
+def _same_open(before, opened):
+    # Windows path and handle APIs can report different meanings of ctime.
+    # Only cross this boundary once; retain BOTH full stamps for rechecks.
+    return _stamp(before, opening=True) == _stamp(opened, opening=True)
+
+
+def _stamp(info, *, opening=False):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
-            info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            info.st_size, info.st_mtime_ns, None if opening and _WINDOWS else info.st_ctime_ns,
             getattr(info, 'st_uid', None),
             getattr(info, 'st_file_attributes', 0))
 
@@ -116,7 +129,7 @@ def _recheck(chain):
         info = path.lstat()
         stamp = _directory_stamp(info) if directory else _stamp(info)
         if stamp != identity:
-            _reject()
+            raise CodeIndexIdentityError('Code index rejected') from None
 
 
 def _text(path, cache, budget, *, raw_hash=None):
@@ -129,8 +142,8 @@ def _text(path, cache, budget, *, raw_hash=None):
     try:
         opened = os.fstat(fd)
         _check(opened, directory=False)
-        if _stamp(opened) != _stamp(before):
-            _reject()
+        if not _same_open(before, opened):
+            raise CodeIndexIdentityError('Code index rejected') from None
         _recheck(chain)
         decoder = codecs.getincrementaldecoder('utf-8')('strict')
         total = 0
@@ -146,8 +159,8 @@ def _text(path, cache, budget, *, raw_hash=None):
                     raw_hash.update(chunk)
                 text.write(decoder.decode(chunk, final=False))
             text.write(decoder.decode(b'', final=True))
-            if _stamp(os.fstat(fd)) != _stamp(before):
-                _reject()
+            if _stamp(os.fstat(fd)) != _stamp(opened):
+                raise CodeIndexIdentityError('Code index rejected') from None
             _recheck(chain)
             return text.getvalue()
     finally:
@@ -217,6 +230,8 @@ def _read_attested_code_index(path, cache):
         raw_hash = hashlib.sha256()
         text = _text(path, cache, CODE_INDEX_BUDGET, raw_hash=raw_hash)
         return _attested_decode(text), raw_hash.hexdigest()
+    except CodeIndexIdentityError:
+        raise
     except CodeIndexLimitError:
         raise CodeIndexLimitError('Code index size limit exceeded') from None
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
@@ -238,6 +253,8 @@ def _read_owned_code_index(path, cache, budget):
                 result[key] = value
             return result
         return json.loads(text, object_pairs_hook=pairs, parse_constant=lambda _value: _reject())
+    except CodeIndexIdentityError:
+        raise
     except CodeIndexLimitError:
         raise CodeIndexLimitError('Code index size limit exceeded') from None
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):

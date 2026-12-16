@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {constants} from 'node:fs';
@@ -40,12 +41,12 @@ export async function readSummaryCache(target) {
   const file=await fs.open(target,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
   try {
     const before=await file.stat(),limit=2*1024*1024;
-    if(!before.isFile()||before.nlink!==1||before.size>limit||before.dev!==namedBefore.dev||before.ino!==namedBefore.ino||typeof process.getuid==='function'&&before.uid!==process.getuid())throw new Error('Summary cache exceeds budget');
+    if(!before.isFile()||before.nlink!==1||before.size>limit||!sameOpen(namedBefore,before)||typeof process.getuid==='function'&&before.uid!==process.getuid())throw new Error('Summary cache exceeds budget');
     const buffer=Buffer.alloc(before.size+1);let used=0;
     while(used<buffer.length){const {bytesRead}=await file.read(buffer,used,buffer.length-used,null);if(!bytesRead)break;used+=bytesRead;}
     const after=await file.stat(),named=await fs.lstat(target);
     const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.nlink].join(':');
-    if(used!==before.size||stamp(before)!==stamp(after)||stamp(after)!==stamp(named)||named.isSymbolicLink())throw new Error('Summary cache changed');
+    if(used!==before.size||stamp(before)!==stamp(after)||stamp(namedBefore)!==stamp(named)||named.isSymbolicLink())throw new Error('Summary cache changed');
     return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,used)));
   } finally { await file.close(); }
 }

@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 // Read-only worker: neither source text nor parsed features cross the Host boundary.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,10 +26,11 @@ function read(file,limit,chain){
   const identity=stamp(s);chain.push([file,identity,false]);
   const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0)|(fs.constants.O_NONBLOCK??0));
   try{
-    if(stamp(fs.fstatSync(fd,{bigint:true}))!==identity)fail();
+    const opened=fs.fstatSync(fd,{bigint:true});
+    if(!sameOpen(s,opened))fail();
     const bytes=Buffer.alloc(Number(s.size));let total=0;
     while(total<bytes.length){const n=fs.readSync(fd,bytes,total,Math.min(65536,bytes.length-total),null);if(!n)fail();total+=n;}
-    if(fs.readSync(fd,Buffer.alloc(1),0,1,null)!==0||stamp(fs.fstatSync(fd,{bigint:true}))!==identity)fail();
+    if(fs.readSync(fd,Buffer.alloc(1),0,1,null)!==0||stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(opened))fail();
     recheck(chain);return bytes;
   }finally{fs.closeSync(fd);}
 }

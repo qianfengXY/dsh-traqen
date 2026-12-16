@@ -8,7 +8,8 @@ import argparse
 import errno
 import json
 import subprocess
-from code_index import CodeIndexLimitError
+from pathlib import Path
+from code_index import CodeIndexLimitError, CodeIndexIdentityError
 
 
 class DiagnosticArgumentParser(argparse.ArgumentParser):
@@ -23,7 +24,7 @@ PHASES = frozenset(('CODE_VERIFY', 'CODE_RENDER', 'AI_PREPARE', 'AI_RENDER',
 CODES = frozenset(('CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING',
                    'STORAGE_FULL', 'INPUT_INVALID', 'ENCODING_FAILED',
                    'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED', 'IO_FAILED',
-                   'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE'))
+                   'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE', 'CODE_INDEX_IDENTITY'))
 
 _WINERROR_CODES = {5: 'CACHE_ACCESS_DENIED', 32: 'CACHE_SHARING_BUSY',
                    33: 'CACHE_SHARING_BUSY', 2: 'ARTIFACT_MISSING',
@@ -48,6 +49,8 @@ def _number(error, attribute):
 
 
 def _code(error):
+    if isinstance(error, CodeIndexIdentityError):
+        return 'CODE_INDEX_IDENTITY'
     if isinstance(error, CodeIndexLimitError):
         return 'CODE_INDEX_TOO_LARGE'
     if isinstance(error, subprocess.TimeoutExpired):
@@ -73,12 +76,32 @@ def _code(error):
     return 'INTERNAL_FAILURE'
 
 
-def diagnostic_marker(error, phase):
-    """Return one canonical ASCII marker containing only three fixed fields.
+_MODULES = {str(Path(__file__).with_name(name + '.py')): name for name in
+            'product_incremental group_bridge pending_projection code_index owned_inputs fingerprint_bundle ai_bridge analysis_bridge feature_groups feature_reuse snapshot'.split()}
+_TYPES = frozenset('CodeIndexIdentityError CodeIndexLimitError CodeIndexError ValueError TypeError KeyError RuntimeError PermissionError FileNotFoundError OSError TimeoutExpired CalledProcessError JSONDecodeError UnicodeDecodeError OverflowError RecursionError BundleValidationError'.split())
+
+
+def _frame(error):
+    frame = {}
+    tb = BaseException.__traceback__.__get__(error)
+    while tb is not None:
+        module = _MODULES.get(tb.tb_frame.f_code.co_filename)
+        if module and 0 < tb.tb_lineno <= 99999:
+            name = type(error).__name__
+            frame = {'kind': name if name in _TYPES else 'Exception',
+                     'module': module, 'line': tb.tb_lineno}
+        tb = tb.tb_next
+    return frame
+
+
+def diagnostic_marker(error, phase, *, location=False):
+    """Return one canonical ASCII marker containing fixed fields and an optional owned frame.
 
     WinError 5 means access denied, not necessarily a transient sharing conflict.
     Unknown phases and failures deliberately map to fixed INTERNAL values.
     """
     safe_phase = phase if type(phase) is str and phase in PHASES else 'INTERNAL'
     value = {'version': 1, 'phase': safe_phase, 'code': _code(error)}
+    if location or isinstance(error, CodeIndexIdentityError):
+        value.update(_frame(error))
     return MARKER_PREFIX + json.dumps(value, ensure_ascii=True, separators=(',', ':'))

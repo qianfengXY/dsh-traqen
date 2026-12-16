@@ -1,3 +1,4 @@
+import { sameOpen } from '../open-identity.js';
 import os from 'node:os';
 import fsSync from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -70,7 +71,7 @@ async function installation(t, reparse = false) {
   }});
   const source = await fs.readFile(new URL('../resilience.js', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('export const RUNTIME_JAR_MAX_BYTES'),source.indexOf('/** Free-space')).replaceAll('export ', '');
-  const identity = new Function('process','fs','fsSync','path','createHash','assertInstallTreeAsync','assertInstallFileAsync',body+'\nreturn runtimeJarIdentity;')(
+  const identity = new Function('sameOpen', 'process','fs','fsSync','path','createHash','assertInstallTreeAsync','assertInstallFileAsync',body+'\nreturn runtimeJarIdentity;')(sameOpen,
     {platform:'win32'}, fs, fsSync, path, createHash, h.assertInstallTreeAsync, h.assertInstallFileAsync);
   return {jar, actions, h, check:() => identity(dir)};
 }

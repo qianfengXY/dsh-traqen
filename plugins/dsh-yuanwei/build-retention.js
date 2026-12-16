@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 // Conservative owned-build retention. No expiry/reaping of claims or gates.
 // All users must claim BEFORE reading/writing a build and release AFTER pointer publication.
 // POSIX cooperating writers serialize through a private gate. This is not an adversarial
@@ -66,9 +67,10 @@ function readSmall(ctx, file, expected, limit = MAX_JSON) {
   if (expected && !unchanged(before, expected) || before.size > BigInt(limit) || (before.mode & 0o077n)) throw Error('Invalid private metadata');
   const fd = fs.openSync(file, FLAGS);
   try {
-    if (!unchanged(before, fs.fstatSync(fd, { bigint: true }))) throw Error('Metadata changed');
+    const opened = fs.fstatSync(fd, { bigint: true });
+    if (!sameOpen(before, opened)) throw Error('Metadata changed');
     const buffer = Buffer.alloc(Number(before.size) + 1), length = fs.readSync(fd, buffer, 0, buffer.length, 0);
-    if (BigInt(length) !== before.size || !unchanged(before, fs.fstatSync(fd, { bigint: true })) || !unchanged(before, entry(ctx, file))) throw Error('Metadata changed');
+    if (BigInt(length) !== before.size || !unchanged(opened, fs.fstatSync(fd, { bigint: true })) || !unchanged(before, entry(ctx, file))) throw Error('Metadata changed');
     return buffer.subarray(0, length);
   } finally { fs.closeSync(fd); }
 }

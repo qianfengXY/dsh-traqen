@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 // T89: scale / reliability primitives shared by the Host-side engine.
 // Nothing here reads source text, configuration values or model content.
 import fsSync from 'node:fs';
@@ -121,22 +122,24 @@ export async function runtimeJarIdentity(runtime, { maxJarBytes = RUNTIME_JAR_MA
     const manifest = await open('manifest.json');
     if (!manifest.handle) return manifest;
     manifestHandle = manifest.handle;
-    if (!same(manifest.before, await manifestHandle.stat())) return unknown(changed);
+    const manifestOpened = await manifestHandle.stat();
+    if (!sameOpen(manifest.before, manifestOpened)) return unknown(changed);
     if (manifest.before.size > 4096) return unknown('清单大小超限');
     const buffer = Buffer.alloc(4097), {bytesRead} = await manifestHandle.read(buffer,0,buffer.length,0);
-    if (bytesRead !== manifest.before.size || bytesRead > 4096 || !same(manifest.before,await manifestHandle.stat()) || !same(manifest.before,await fs.lstat(manifest.file))) return unknown(changed);
+    if (bytesRead !== manifest.before.size || bytesRead > 4096 || !same(manifestOpened,await manifestHandle.stat()) || !same(manifest.before,await fs.lstat(manifest.file))) return unknown(changed);
     reason = '清单格式无效';
     const expected = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead)))?.jarSha256;
     if (typeof expected !== 'string' || !/^[a-fA-F0-9]{64}$/.test(expected)) return unknown(reason);
     const jar = await open('traqen-java.jar');
     if (!jar.handle) return jar;
     jarHandle = jar.handle;
-    if (!same(jar.before,await jarHandle.stat())) return unknown(changed);
+    const jarOpened = await jarHandle.stat();
+    if (!sameOpen(jar.before, jarOpened)) return unknown(changed);
     if (jar.before.size > maxJarBytes) return unknown('JAR 大小超限');
     const hash = createHash('sha256'); let size = 0;
     // end is inclusive: at most cap+1 bytes, even if a concurrent writer grows it.
     for await (const chunk of jarHandle.createReadStream({autoClose:false,end:maxJarBytes})) { hash.update(chunk); size += chunk.length; }
-    if (size > maxJarBytes || size !== jar.before.size || !same(jar.before,await jarHandle.stat()) || !same(jar.before,await fs.lstat(jar.file)) || !same(manifest.before,await fs.lstat(manifest.file)) || await fs.realpath(runtime) !== root) return unknown(changed);
+    if (size > maxJarBytes || size !== jar.before.size || !same(jarOpened,await jarHandle.stat()) || !same(jar.before,await fs.lstat(jar.file)) || !same(manifest.before,await fs.lstat(manifest.file)) || await fs.realpath(runtime) !== root) return unknown(changed);
     const afterRoot = await fs.lstat(runtime);
     if (afterRoot.isSymbolicLink() || afterRoot.dev !== rootStat.dev || afterRoot.ino !== rootStat.ino || unsafeMode(afterRoot)) return unknown(changed);
     const jarSha256 = hash.digest('hex'), identity = {jarSha256,expected:expected.toLowerCase()};

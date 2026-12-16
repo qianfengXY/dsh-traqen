@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import {constants} from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -168,7 +169,8 @@ export async function readViewArtifact({directory,cacheRoot,head=false,signal},l
       const identity=stamp(s);chain.push([file,identity,false]);let handle;
       try{
         handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
-        if(!equal(stamp(await handle.stat({bigint:true})),identity))reject();await recheck();
+        const opened=await handle.stat({bigint:true});
+        if(!sameOpen(s,opened))reject();await recheck();
         const decoder=new TextDecoder('utf-8',{fatal:true}),digest=hash?createHash('sha256'):null;let total=0;
         while(total<=budget){
           cancelled();const buffer=Buffer.alloc(Math.min(64*1024,budget+1-total));
@@ -178,7 +180,7 @@ export async function readViewArtifact({directory,cacheRoot,head=false,signal},l
           await yieldTurn(undefined,{signal});
         }
         decoder.decode();
-        if(BigInt(total)!==s.size||!equal(stamp(await handle.stat({bigint:true})),identity))reject();await recheck();
+        if(BigInt(total)!==s.size||!equal(stamp(await handle.stat({bigint:true})),stamp(opened)))reject();await recheck();
         await privateFile(file,await handle.stat({bigint:true}),signal);await recheck();
         return {bytes:total,sha256:digest?.digest('hex')};
       }finally{await handle?.close();}

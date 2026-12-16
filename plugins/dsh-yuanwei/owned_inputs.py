@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
-from code_index import (_owned, _stamp, _recheck, _check, read_owned_code_index,
+from code_index import (_owned, _same_open, _stamp, _recheck, _check, read_owned_code_index,
                         CODE_INDEX_BUDGET, _read_attested_code_index)
 
 
@@ -14,8 +14,9 @@ def hash_owned(path, cache, budget=CODE_INDEX_BUDGET):
         raise ValueError('Owned input size limit')
     fd = os.open(target, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0))
     try:
-        _check(os.fstat(fd), directory=False)
-        if _stamp(os.fstat(fd)) != _stamp(before):
+        opened = os.fstat(fd)
+        _check(opened, directory=False)
+        if not _same_open(before, opened):
             raise ValueError('Owned input changed')
         h, total = hashlib.sha256(), 0
         while True:
@@ -26,7 +27,7 @@ def hash_owned(path, cache, budget=CODE_INDEX_BUDGET):
             if total > budget:
                 raise ValueError('Owned input size limit')
             h.update(chunk)
-        if _stamp(os.fstat(fd)) != _stamp(before):
+        if _stamp(os.fstat(fd)) != _stamp(opened):
             raise ValueError('Owned input changed')
         _recheck(chain)
         return h.hexdigest()

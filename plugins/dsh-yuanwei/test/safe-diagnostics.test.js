@@ -32,7 +32,7 @@ test('canonical Python marker is parsed with only a frozen exact schema', () => 
 
 test('every fixed phase and code has a readable static Chinese message', () => {
   assert.equal(DIAGNOSTIC_PHASES.length, 8);
-  assert.equal(DIAGNOSTIC_CODES.length, 11);
+  assert.equal(DIAGNOSTIC_CODES.length, 12);
   assert.match(diagnosticMessage(marker('CODE_VERIFY', 'CODE_INDEX_TOO_LARGE')), /256 MiB/);
   for (const phase of DIAGNOSTIC_PHASES) {
     for (const code of DIAGNOSTIC_CODES) {
@@ -110,4 +110,10 @@ test('invalid diagnostic marker never leaks dummy exception/path/environment val
   });
   rejected(invalid);
   assert.match(diagnosticMessage(invalid), /详细信息已隐藏/);
+});
+
+test('identity frame allowlist', () => {
+  const frame = {...value('FILE_FACTS','CODE_INDEX_IDENTITY'),kind:'CodeIndexIdentityError',module:'code_index',line:146};
+  assert.match(diagnosticMessage(wrap(frame)), /文件分析失败：代码索引被拒绝（文件身份不一致）。.*code_index:146/);
+  for (const bad of [{kind:SECRET},{module:PATH},{line:0},{line:SECRET},{extra:ENV}]) rejected(wrap({...frame,...bad}));
 });

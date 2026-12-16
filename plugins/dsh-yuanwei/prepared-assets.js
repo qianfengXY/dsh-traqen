@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
@@ -91,7 +92,7 @@ export async function stagePreparedAssets({ source, destination, cacheRoot, noLi
         input = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
         const opened = await input.stat({ bigint: true });
         ordinary(opened, false);
-        if (!unchanged(before, opened)) throw new Error();
+        if (!sameOpen(before, opened)) throw new Error();
         await checked(path.dirname(target), true);
         await noLinks(target, root);
         output = await fs.open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
@@ -118,7 +119,7 @@ export async function stagePreparedAssets({ source, destination, cacheRoot, noLi
         }
         // Detect growth as well as truncation without ever allocating by file size.
         if ((await input.read(buffer, 0, 1, null)).bytesRead ||
-            !unchanged(before, await input.stat({ bigint: true })) ||
+            !unchanged(opened, await input.stat({ bigint: true })) ||
             !unchanged(before, await checked(file, false))) throw new Error();
         const finished = await output.stat({ bigint: true });
         ordinary(finished, false);

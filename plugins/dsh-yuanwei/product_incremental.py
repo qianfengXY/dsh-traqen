@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Trusted private-cache adapter. No model, corpus execution or publication."""
 import argparse
+from diagnostics import DiagnosticArgumentParser, diagnostic_marker
 import json
 import os
 from pathlib import Path
@@ -202,8 +203,8 @@ class PluginEngine(Engine):
         java_run(self.java, arguments, self.cache.parent, self.heap)
 
 
-def main():
-    p = argparse.ArgumentParser()
+def main(*, cli=False):
+    p = DiagnosticArgumentParser() if cli else argparse.ArgumentParser()
     p.add_argument('command', choices=('facts', 'experimental'))
     for flag in ('repo', 'commit', 'directory', 'cache', 'java'):
         p.add_argument('--' + flag, required=True)
@@ -272,7 +273,7 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
-    except Exception:
-        print('Private source computation failed; no source/configuration contents logged.', file=sys.stderr)
+        main(cli=True)
+    except Exception as error:
+        print(diagnostic_marker(error, 'FILE_FACTS', location=True), file=sys.stderr)
         raise SystemExit(2)

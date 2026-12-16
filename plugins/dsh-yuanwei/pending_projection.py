@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Versioned, local-only pending projection. Never render or publish a graph."""
-import argparse
+import sys
+from diagnostics import DiagnosticArgumentParser, diagnostic_marker
 import json
 from pathlib import Path
 import ai_bridge as ai
 
 
 def main():
-    p = argparse.ArgumentParser()
+    p = DiagnosticArgumentParser()
     for name in ('index', 'snapshot', 'out', 'cache-root', 'repo', 'version', 'expected-commit', 'previous-commit'):
         p.add_argument('--' + name, required=True)
     a = p.parse_args()
@@ -93,4 +94,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        print(diagnostic_marker(error, 'AI_PREPARE', location=True), file=sys.stderr)
+        raise SystemExit(2)

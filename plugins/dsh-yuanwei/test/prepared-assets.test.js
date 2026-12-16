@@ -1,3 +1,4 @@
+import { sameOpen } from '../open-identity.js';
 import {assertPrivateFile,assertNoReparseTree,ensurePrivateDirectory,checkedWindowsRoot} from '../private-cache.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -318,8 +319,8 @@ async function windowsSimulation(t, { nativeCheck = () => {}, filesystem = fs } 
   assert.match(source, /constants\.O_NOFOLLOW \?\? 0/);
   assert.match(source, /constants\.O_NONBLOCK \?\? 0/);
   const body = source.replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace('export async function', 'async function');
-  const stage = new Function('fs', 'constants', 'path', 'process', 'assertPrivateFile', 'checkedWindowsRoot', 'samePath',
-    body + '\nreturn stagePreparedAssets;')(filesystem,
+  const stage = new Function('sameOpen', 'fs', 'constants', 'path', 'process', 'assertPrivateFile', 'checkedWindowsRoot', 'samePath',
+    body + '\nreturn stagePreparedAssets;')(sameOpen, filesystem,
     { ...constants, O_NOFOLLOW: undefined, O_NONBLOCK: undefined }, path,
     { platform: 'win32' }, nativeCheck, path.resolve, (a, b) => path.resolve(a) === path.resolve(b));
   return { options, stage };

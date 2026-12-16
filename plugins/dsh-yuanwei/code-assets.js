@@ -1,3 +1,4 @@
+import { sameOpen } from './open-identity.js';
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
@@ -141,7 +142,8 @@ async function reader(cacheRoot, privateFiles = true, limits = createCodeAssetsB
     limits.reserveBytes(stat.size + 1n);
     const file = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
-      if (!equal(stamp(stat), stamp(await file.stat({ bigint: true })))) reject();
+      const opened = await file.stat({ bigint: true });
+      if (!sameOpen(stat, opened)) reject();
       const hash = createHash('sha256'), chunks = [], buffer = Buffer.alloc(64 * 1024);
       let total = 0n;
       while (total < stat.size) {
@@ -156,7 +158,7 @@ async function reader(cacheRoot, privateFiles = true, limits = createCodeAssetsB
         if (consume) await consume(chunk);
         await checkpoint(limits); // Even cached/immediately-resolved IO must yield.
       }
-      if ((await file.read(buffer, 0, 1, null)).bytesRead || !equal(stamp(stat), stamp(await file.stat({ bigint: true })))) reject();
+      if ((await file.read(buffer, 0, 1, null)).bytesRead || !equal(stamp(opened), stamp(await file.stat({ bigint: true })))) reject();
       await checked(value);
       return { sha256: hash.digest('hex'), ...(budget !== undefined ? { bytes: Buffer.concat(chunks) } : {}) };
     } finally { await file.close(); }
