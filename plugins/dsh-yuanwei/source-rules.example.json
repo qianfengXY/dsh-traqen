@@ -1,0 +1,16 @@
+{
+  "rules": [{
+    "id": "demo.api", "description": "Demo web routes",
+    "prefix": "/api", "annotation": "demo.Web", "packagePattern": "demo.web.**",
+    "basis": [{"file": "src/main/java/demo/Web.java", "startLine": 2, "endLine": 3,
+               "snippet": "@org.springframework.web.bind.annotation.RestController\npublic @interface Web { String PREFIX = \"/api\"; }"}],
+    "overrideKeys": [], "configFiles": []
+  }],
+  "jobRules": [{
+    "id": "demo.job", "description": "Demo worker",
+    "handlerInterface": "demo.Task", "componentAnnotation": "demo.Worker",
+    "entryMethod": "run", "paramTypes": [], "beanNameRule": "lowercase_first_character",
+    "basis": [{"file": "src/main/java/demo/Task.java", "startLine": 2, "endLine": 2,
+               "snippet": "public interface Task { void run(); }"}]
+  }]
+}

@@ -14,7 +14,7 @@ export const DIAGNOSTIC_PHASES = Object.freeze([
 export const DIAGNOSTIC_CODES = Object.freeze([
   'CACHE_ACCESS_DENIED', 'CACHE_SHARING_BUSY', 'ARTIFACT_MISSING', 'STORAGE_FULL',
   'INPUT_INVALID', 'ENCODING_FAILED', 'SUBPROCESS_TIMEOUT', 'SUBPROCESS_FAILED',
-  'IO_FAILED', 'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE', 'CODE_INDEX_IDENTITY',
+  'IO_FAILED', 'INTERNAL_FAILURE', 'CODE_INDEX_TOO_LARGE', 'CODE_INDEX_IDENTITY', 'NO_ENTRYPOINTS',
 ]);
 const modules = new Set('product_incremental group_bridge pending_projection code_index owned_inputs fingerprint_bundle ai_bridge analysis_bridge feature_groups feature_reuse snapshot'.split(' '));
 const kinds = new Set('CodeIndexIdentityError CodeIndexLimitError CodeIndexError ValueError TypeError KeyError RuntimeError PermissionError FileNotFoundError OSError TimeoutExpired CalledProcessError JSONDecodeError UnicodeDecodeError OverflowError RecursionError BundleValidationError Exception'.split(' '));
@@ -24,7 +24,9 @@ const phaseLabels = Object.freeze({
   AI_RENDER: 'AI图谱渲染', SNAPSHOT: '源码快照', FILE_FACTS: '文件分析',
   STAGE_WRITE: '进度记录', INTERNAL: '分析',
 });
+export const NO_ENTRYPOINTS_MESSAGE = '未识别到任何入口（HTTP 接口、定时任务等），无法生成功能树。若工程使用自定义 Web 框架，请在 source-rules.json 登记入口规则（见 README）。代码图已正常生成。';
 const codeMessages = Object.freeze({
+  NO_ENTRYPOINTS: NO_ENTRYPOINTS_MESSAGE,
   CODE_INDEX_IDENTITY: '代码索引被拒绝（文件身份不一致）。',
   CODE_INDEX_TOO_LARGE: '本地代码图超过256 MiB处理上限；请选择更小的工程范围，原结果保持不变。',
   CACHE_ACCESS_DENIED: '缓存访问被拒绝；请重试，若持续发生请检查访问权限。',

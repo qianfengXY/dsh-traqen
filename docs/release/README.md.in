@@ -92,3 +92,34 @@ npm run pack
 ## English
 
 Traqen is a DSH plugin that connects Java business features, endpoints, methods, data access and static test evidence. It uses source-only analysis and optional, explicitly authorized DSH model calls for feature descriptions. Requires DSH `${DSH_RANGE}`, Node `${NODE_RANGE}`, Python 3.10+, Git and Java 17+. Build with `npm run build`, test with `npm test`, and package with `npm run pack`. Install the extracted plugin directory through DSH's official local-path plugin installer. First-time analysis is never started just by opening a workspace. MIT for project-owned code; bundled dependencies retain their upstream licenses.
+
+## 未识别到入口时：配置 source-rules.json
+
+若非测试入口为零，代码图仍可用；功能树生成、重新生成和更新会以 `NO_ENTRYPOINTS` 停止，预计和实际模型调用均为 0，已有树保留。先检查提交中的生产源码和扫描范围，不要通过修改提示词重试。
+
+插件读取**插件目录**（源码中为 `plugins/dsh-yuanwei/`）下的 `source-rules.json`，不是被分析项目的同名文件。默认 `{"rules":[],"jobRules":[]}`。复制同目录的 `source-rules.example.json` 内容，按实际源码改写并保存到前者（UTF-8 JSON，最多 65536 字节），再重新分析代码图。示例文件不会自动加载。至少一个 `rules` 或 `jobRules` 非空才传给 Java 分析器。
+
+```json
+{
+  "rules": [{
+    "id": "demo.api", "description": "Demo web routes",
+    "prefix": "/api", "annotation": "demo.Web", "packagePattern": "demo.web.**",
+    "basis": [{"file": "src/main/java/demo/Web.java", "startLine": 2, "endLine": 3,
+               "snippet": "@org.springframework.web.bind.annotation.RestController\npublic @interface Web { String PREFIX = \"/api\"; }"}],
+    "overrideKeys": [], "configFiles": []
+  }],
+  "jobRules": [{
+    "id": "demo.job", "description": "Demo worker",
+    "handlerInterface": "demo.Task", "componentAnnotation": "demo.Worker",
+    "entryMethod": "run", "paramTypes": [], "beanNameRule": "lowercase_first_character",
+    "basis": [{"file": "src/main/java/demo/Task.java", "startLine": 2, "endLine": 2,
+               "snippet": "public interface Task { void run(); }"}]
+  }]
+}
+```
+
+- 顶层 `rules` 必填，`jobRules` 可选，均为数组。不要加未知字段。每条规则的 `id` 全局唯一（英文字母或数字开头，其后还可用 `._-`），`description` 为非空说明。`basis` 为非空证据数组；每项 `file` 是项目相对路径（用 `/`，仅生产 `src/main/java` 下的普通 Java 源文件），`startLine`、`endLine` 是从 1 开始的闭区间，范围中必须含原文 `snippet`。逐项核对已提交快照；缺失、越界或片段不符不能证明规则。请提供真实路由注册或调度契约的依据，片段存在不等于运行时行为已经验证。
+- HTTP：`annotation` 是类注解全限定名，`packagePattern` 匹配控制器所在包，区分大小写、按点分段，`*`、`?` 匹配段内任意串、单字符，整段 `**` 匹配零到多段。`prefix` 是以 `/` 开头、无空白和占位符的字面路径，拼到已声明映射之前。多规则命中不猜优先级。`overrideKeys` 是可能改写前缀的点分配置键数组，`configFiles` 是待查的相对配置路径数组；发现覆盖、无法安全解析或读不到时不能确认前缀。插件快照不导出配置文件，仅在确无这类依赖时两者填 `[]`。
+- 示例要求 `demo.Web` 在证据文件中唯一声明为顶层注解并直接标注 Spring `@RestController` 或 `@Controller`，元注解和使用处均用全限定名或明确单类型导入。`demo.web` 包中 `@demo.Web` 类的方法若标注 Spring `@GetMapping("/ping")`，得到 `/api/ping`。仍需标准 Spring 方法映射；不推测任意私有路由注解、类名或包名。
+- 任务：具体类须实现 `handlerInterface`（接口全限定名），有 `componentAnnotation`（组件注解全限定名）或源码可证的元注解。`entryMethod` 是方法名，`paramTypes` 按声明顺序列擦除后的类型（引用类型写全名，无参用 `[]`），须能唯一定位公开非静态实现及源码方法体。`beanNameRule` 只支持 `lowercase_first_character`（默认类名首字母小写）。例如在 `demo` 包声明 `public @interface Worker {}`，再写 `@Worker public class Sync implements Task { public void run() {} }`，对应 `sync`。
+- 分析器还接受可选数组 `callbackRules`：同样的 `id`、`description`、`basis`，以及 `interfaceType`（接口全名）、`method`（方法名）、`paramTypes`（同上）、`trigger`（触发标识，匹配 `[a-z][a-z0-9_]*`）。仅配置此数组不会触发插件传参。

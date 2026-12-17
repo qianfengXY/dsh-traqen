@@ -51,6 +51,7 @@ export async function readSummaryCache(target) {
   } finally { await file.close(); }
 }
 export async function previewGroupCache(plan, model, cacheRoot, noLinks) {
+  if (!plan.groups.length) return { cacheHits: 0, summaryCached: false, summarySkipped: true, estimatedCalls: 0, estimatedInputTokens: 0 };
   let cacheHits = 0; const leaves = [], hitIds = new Set();
   for (const group of plan.groups) {
     try { const key = groupCacheKey(group, model), target = await noLinks(path.join(cacheRoot, key + '.json'), cacheRoot);

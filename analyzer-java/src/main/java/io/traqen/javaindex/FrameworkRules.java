@@ -325,6 +325,17 @@ public final class FrameworkRules {
         return Set.of("boolean", "byte", "short", "int", "long", "char", "float", "double").contains(name) || qualifiedName(name);
     }
 
+    // A prefix rule alone cannot turn an arbitrary annotation into a controller.
+    Set<String> controllerAnnotations(String packageName, Map<String, String> declarations) {
+        Set<String> result = new HashSet<>();
+        for (Rule rule : rules) {
+            if (rule.valid && AntPackageMatcher.matches(rule.packagePattern, packageName)
+                    && rule.basis.stream().anyMatch(b -> b.file.equals(declarations.get(rule.annotation))))
+                result.add(rule.annotation);
+        }
+        return result;
+    }
+
     public Decision apply(String packageName, Set<String> fullyQualifiedAnnotations, String declaredPath, boolean declaredResolved) {
         Objects.requireNonNull(packageName, "packageName");
         Objects.requireNonNull(fullyQualifiedAnnotations, "fullyQualifiedAnnotations");

@@ -285,7 +285,7 @@ export class WorkspaceEngine {
     const confirmation = { root: state.root, commit, ...(forceFull ? { forceFull: true } : {}), codeReused: plan.codeReused, ...(plan.codeReused ? { codeReuseBaseline: plan.codeReuseBaseline } : {}), featureMode: plan.featureMode,...(plan.retryFailed?{retryFailed:true,retryOfRunId:plan.retryOfRunId}:{}), ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), ...(plan.existingTree&&state.pendingProjection?{projectionKey:state.pendingProjection.key}:{}), ...(plan.existingTree ? { existingTree: plan.existingTree } : {}), ...(plan.codeBaseline ? { codeBaseline: plan.codeBaseline } : {}),
       ...(plan.experimentalEngine ? { experimentalEngine: true } : {}), ...(plan.autoFeatureUpdate ? { autoFeatureUpdate: true } : {}),
       ...(chosen ? { provider: chosen.provider, model: chosen.model, ...(chosen.reasoningEffort ? { reasoning: chosen.reasoningEffort } : {}) } : {}) };
-    return {codeReused:plan.codeReused,...(plan.codeReuseMiss?{codeReuseMiss:plan.codeReuseMiss}:{}),forceFull,reuseNote:plan.codeReused?(plan.willCallModel?'代码图已是最新，本次只生成功能树':'代码图已是最新，本次仅核对已有功能树，不调用模型'):null,incrementalPlan,knownScale:state.analysis?.progress?.scale??null,...(plan.retryFailed?{retryFailed:true}:{}), root: state.root, commit, shortCommit: commit.slice(0, 8), modelName: chosen?.model ?? null, willCallModel: plan.willCallModel, hasFeatureTree: plan.hasFeatureTree, ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), featureMode: plan.featureMode, incrementalAnalysis: plan.incrementalAnalysis, autoFeatureUpdate: plan.autoFeatureUpdate, computationPath: plan.codeReused ? 'reused-verified-code' : plan.experimentalEngine ? 'experimental-shadow' : 'full', generationPlan, confirmation };
+    return {codeReused:plan.codeReused,...(plan.codeReuseMiss?{codeReuseMiss:plan.codeReuseMiss}:{}),forceFull,reuseNote:plan.codeReused?(plan.willCallModel?'代码图已是最新，本次只生成功能树':'代码图已是最新，本次仅核对已有功能树，不调用模型'):null,incrementalPlan,knownScale:state.analysis?.progress?.scale??null,...(plan.retryFailed?{retryFailed:true}:{}), root: state.root, commit, shortCommit: commit.slice(0, 8), modelName: chosen?.model ?? null, willCallModel: plan.willCallModel && generationPlan?.diagnostic !== 'NO_ENTRYPOINTS', hasFeatureTree: plan.hasFeatureTree, ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), featureMode: plan.featureMode, incrementalAnalysis: plan.incrementalAnalysis, autoFeatureUpdate: plan.autoFeatureUpdate, computationPath: plan.codeReused ? 'reused-verified-code' : plan.experimentalEngine ? 'experimental-shadow' : 'full', generationPlan, confirmation };
   }
   async analyze(state, selection, confirmation) {
     return this.serial(state.workspaceId, async () => {
@@ -307,6 +307,7 @@ export class WorkspaceEngine {
       const fresh = { ...await this.featurePlan(state, regenerate, generateFeatures, {refresh:true}), ...await this.codePlan(state, forceFull), forceFull };
       if (!!fresh.codeReused !== !!expected.codeReused || fresh.codeReuseBaseline !== expected.codeReuseBaseline) throw new SafeError('代码图缓存已变化；请重新确认开始分析');
       if (fresh.featureMode !== preview.featureMode || fresh.existingTree !== expected.existingTree || fresh.codeBaseline !== expected.codeBaseline || !!fresh.experimentalEngine !== !!expected.experimentalEngine || !!fresh.autoFeatureUpdate !== !!expected.autoFeatureUpdate) throw new SafeError('功能树已变化；请重新确认开始分析');
+      if (preview.generationPlan?.diagnostic === 'NO_ENTRYPOINTS') throw Object.assign(new SafeError(preview.generationPlan.estimateNote), { code: 'NO_ENTRYPOINTS' });
       if (preview.willCallModel && !this.ai?.draft) throw new SafeError('AI 服务暂不可用');
       const chosen = preview.willCallModel ? { provider: expected.provider, model: expected.model, ...(expected.reasoning ? { reasoningEffort: expected.reasoning } : {}) } : undefined;
       // This is the last async admission check: no await may separate its state/HEAD guards from start.
@@ -474,12 +475,16 @@ export class WorkspaceEngine {
         if (this.live(state) && state.analysis.runId === runId) {
           const cancelled = controller.signal.aborted || revision !== state.revision || !!state.queuedCommit || requiresAutoFeature && !this.getPreferences(state).autoIncrementalUpdate, codePublished = state.analysis.codePublished;
           state.state = codePublished || cancelled ? (state.graphPath ? (state.analyzedCommit === state.desiredCommit ? 'current' : 'stale') : 'idle') : 'failed';
+          if (!cancelled && error?.code === 'NO_ENTRYPOINTS') {
+            state.analysis.willCallModel = false;
+            Object.assign(state.analysis.progress.model, { requested: false, callsEstimated: 0 });
+          }
           state.reason = cancelled ? null : safeError(error);
           state.analysis = { ...state.analysis, state: cancelled ? 'cancelled' : 'failed', elapsedMs: this.now() - startedAt, finishedAt: this.now(),
             ...(codePublished ? { featureWarning: cancelled ? '功能阶段已取消；新源码图与原功能树已保留' : state.reason } : {}),
             ...(cancelled ? { cancelReason: state.analysis.cancelReason || (state.queuedCommit?'新提交已排队；旧提交结果未发布':revision !== state.revision ? '提交或工程绑定已变化' : requiresAutoFeature ? '自动更新功能已关闭' : '分析任务已中断') } : {}),
             error: cancelled ? null : { stage: state.analysis.stage, message: state.reason,
-              ...(['RUNTIME_JAR_HASH_MISMATCH', 'RUNTIME_JAR_IDENTITY_UNKNOWN', 'INSTALL_RULES_UNVERIFIED'].includes(error?.code) ? {code:error.code} : {}) } };
+              ...(['RUNTIME_JAR_HASH_MISMATCH', 'RUNTIME_JAR_IDENTITY_UNKNOWN', 'INSTALL_RULES_UNVERIFIED','NO_ENTRYPOINTS'].includes(error?.code) ? {code:error.code} : {}) } };
           state.history.push({ commit, runId, discarded: !codePublished, codePublished }); state.history = state.history.slice(-12);
           if (codePublished) {
             // Append diagnostics without replacing published payloads or the AI pointer.

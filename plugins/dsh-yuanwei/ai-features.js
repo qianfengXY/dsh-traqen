@@ -4,6 +4,18 @@ import { publishedAnalysis, stageGraphPointer } from './published-pointer.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
+import { NO_ENTRYPOINTS_MESSAGE } from './safe-diagnostics.js';
+
+function emptyPlan(plan) {
+  return plan?.entryCount === 0 || plan?.groupCount === 0 || (plan?.mode === 'grouped' && plan.groups?.length === 0);
+}
+function zeroEstimate(mode) {
+  return { mode, diagnostic: 'NO_ENTRYPOINTS', estimateNote: NO_ENTRYPOINTS_MESSAGE,
+    groupCount: 0, entryCount: 0, cacheHits: 0, estimatedCalls: 0, estimatedInputTokens: 0 };
+}
+function requireEntries(inputs) {
+  if (emptyPlan(inputs.groupPlan)) throw Object.assign(new SafeError(NO_ENTRYPOINTS_MESSAGE), { code: 'NO_ENTRYPOINTS' });
+}
 import { SafeError, run, runPython, git } from './core.js';
 import {stagePreparedAssets} from './prepared-assets.js';
 import {directorySyncSupported} from './platform.js';
@@ -266,7 +278,7 @@ export class AIFeatureService {
   async planIdentity(root, commit) {
     const jar = await fs.readFile(path.join(PACKAGE, 'runtime', 'traqen-java.jar'));
     const rules = await fs.readFile(path.join(PACKAGE, 'source-rules.json'));
-    return createHash('sha256').update('prepared-bundle-v4').update(root).update(commit).update(jar).update(rules).digest('hex');
+    return createHash('sha256').update('prepared-bundle-v4-entry-count').update(root).update(commit).update(jar).update(rules).digest('hex');
   }
   async refreshProjection(state, options) { return (await import('./pending-projection.js')).refreshProjection(this,state,options); }
   async estimatePlan(state, selection, mode, {signal,scaleOnly=false} = {}) {
@@ -281,7 +293,7 @@ export class AIFeatureService {
       const scale=state.publishedScale??state.analysis?.progress?.scale;
       const entries=[scale?.httpEndpoints,scale?.scheduledJobs??0];
       if(!entries.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
-      return {mode:'scale',estimatedCalls:entries[0]+entries[1]+1};
+      return entries[0]+entries[1] === 0 ? zeroEstimate('scale') : {mode:'scale',estimatedCalls:entries[0]+entries[1]+1};
     }
     if (mode!=='update' && !plan && state.analyzedCommit === state.desiredCommit && BUILD.test(state.buildId ?? '') && state.graphPath) {
       // Preview is deterministic, never a model request. Do not mutate published artifacts.
@@ -299,12 +311,14 @@ export class AIFeatureService {
       const projection=await this.refreshProjection(state,{readOnly:true,signal});signal?.throwIfAborted();if(!projection)return null;
       const projectedState={...state,cache:projection.cache,buildId:projection.buildId,graphPath:path.join(projection.build,'view.html'),state:'current',running:null};
       prepared=await this.prepare(projectedState,selection,signal);
+      if (emptyPlan(prepared.inputs.groupPlan)) return zeroEstimate('grouped-update');
       const data=JSON.parse(await fs.readFile(path.join(projection.build,'feature-projection.json'),'utf8')),impact=JSON.parse(await fs.readFile(path.join(projection.build,'feature-impact.json'),'utf8'));
       await this.fullInput(prepared);
       return (await import('./evolution-budget.js')).evolutionRequestEstimate(data,impact,prepared.inputs);
     }
     signal?.throwIfAborted();
     if (!plan) return null;
+    if (emptyPlan(plan)) return zeroEstimate(plan.mode);
     let cache = { cacheHits: 0, estimatedCalls: 1 };
     if (plan.mode === 'grouped') {
       const { previewGroupCache } = await import('./feature-groups.js');
@@ -348,12 +362,14 @@ export class AIFeatureService {
     const calls = [...(prior?.usageCalls ?? []), { kind: repair?.update ? 'update' : repair ? 'repair' : 'draft', state: 'preparing', usage: null, finish: null }], call = calls.at(-1);
     const report = () => { const usage = sumUsage(calls.map(item => item.usage)); update({ usage, usageCalls: calls.map(item => ({ ...item })) }); onUsage(usage, calls.map(item => ({ ...item }))); };
     update({ state: 'generating', root: state.root, runId, startedAt: prior?.startedAt ?? startedAt, ...chosen, sourceCommit: state.desiredCommit, usage: null, reason: undefined, finishedAt: undefined, result: undefined, buildId: undefined, stale: false });
-    report(); let timeout;
+    let timeout;
     try {
       guard();
       // This temporary state is never installed into the engine or exposed by view.html.
       const staged = { ...state, buildId: result.buildId, graphPath: path.join(state.cache, result.buildId, 'view.html'), analyzedCommit: state.desiredCommit, state: 'current', running: false };
       const prepared = await this.prepare(staged, chosen, controller.signal), { context, inputs } = prepared; guard();
+      requireEntries(inputs);
+      report();
       await fs.copyFile(prepared.input, path.join(context.build, 'ai-input.json')); guard();
       if (!repair && inputs.groupPlan?.mode === 'grouped') {
         const { generateGroups } = await import('./feature-groups.js'); guard(); calls.length = 0;
@@ -415,7 +431,11 @@ export class AIFeatureService {
       await atomicJson(path.join(context.build, 'ai-features.json'), data, this.cacheRoot); guard();
       return { version: 1, buildId: result.buildId, sourceCommit: context.commit, root: context.root, generation: data.generation };
     } catch (error) {
-      const last=calls.at(-1);last.state=controller.signal.aborted?'cancelled':'failed';error.auditSummary??=last.auditSummary;if(error.failureCode==='OUTPUT_LIMIT')error.failureOccurrences=calls.slice(-2).filter(c=>c.finish==='length').length;if(safeUsage(error?.usage))last.usage=safeUsage(error.usage);report();
+      if (error?.code === 'NO_ENTRYPOINTS') {
+        update({ state: 'error', finishedAt: this.now(), reason: publicFailure(error), usageCalls: [] });
+        throw error;
+      }
+      const last=calls.at(-1);if(last){last.state=controller.signal.aborted?'cancelled':'failed';error.auditSummary??=last.auditSummary;if(error.failureCode==='OUTPUT_LIMIT')error.failureOccurrences=calls.slice(-2).filter(c=>c.finish==='length').length;if(safeUsage(error?.usage))last.usage=safeUsage(error.usage);report();}
       update({ state: controller.signal.aborted ? 'canceled' : 'error', finishedAt: this.now(), reason: publicFailure(error) }); throw error;
     } finally {
       clearTimeout(timeout); signal?.removeEventListener('abort', abort);
@@ -426,14 +446,14 @@ export class AIFeatureService {
     this.assertOpen();
     const build = await noLinks(path.join(state.cache, result.buildId), this.cacheRoot);
     const scopeState={...state,buildId:result.buildId,graphPath:path.join(build,'view.html'),analyzedCommit:state.desiredCommit,state:'current',running:false};
+    const prepared = await this.prepare(scopeState, selection, options.signal);
+    requireEntries(prepared.inputs);
     const projection=await this.refreshProjection(scopeState);
     if(projection){for(const name of ['feature-projection.json','feature-impact.json'])await fs.copyFile(path.join(projection.build,name),path.join(build,name));}
     const data = JSON.parse(await fs.readFile(await noLinks(path.join(build, 'feature-projection.json'), this.cacheRoot), 'utf8'));
     const impact = JSON.parse(await fs.readFile(await noLinks(path.join(build, 'feature-impact.json'), this.cacheRoot), 'utf8'));
     const ids = impact.pendingFeatureIds;
     if (!Array.isArray(ids) || (!ids.length&&!impact.entryReviewIds?.length&&!impact.sourceChanged) || ids.length > 1024) throw new SafeError('没有可定向更新的待更新功能；未调用模型');
-    const staged = { ...state, buildId: result.buildId, graphPath: path.join(build, 'view.html'), analyzedCommit: state.desiredCommit, state: 'current', running: false };
-    const prepared = await this.prepare(staged, selection, options.signal);
     if (options.current && !options.current()) throw new SafeError('功能更新已取消；未调用模型');
     this.records.set(state.workspaceId, { updateFeatureIds: ids });
     if(data.features.some(f=>f.parent!=null)){await this.fullInput(prepared);const {evolveFeatures}=await import('./feature-evolution.js');return evolveFeatures(this,state,result,prepared,data,impact,options);}
@@ -462,6 +482,7 @@ export class AIFeatureService {
       result: undefined, buildId: undefined });
     try {
       const prepared = await this.prepare(state, selection), { context, chosen, inputs, estimate } = prepared;
+      requireEntries(inputs);
       if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 调用已取消');
       update({ state: 'generating', ...chosen, sourceCommit: context.commit, estimate });
       if (!this.current(state, context, controller.signal)) throw new SafeError('工程状态已变化；AI 调用已取消');

@@ -28,6 +28,9 @@ public final class JavaHttpAnalyzer {
     private final List<Map<String, Object>> diagnostics = new ArrayList<>();
     private final List<ApiDocExtractor.Source> apiSources = new ArrayList<>();
 
+    private final Map<String, String> controllerDefinitions = new HashMap<>();
+    private final Set<String> declaredTypes = new HashSet<>();
+    private final List<Runnable> pendingTypes = new ArrayList<>();
     private FrameworkRules rules = FrameworkRules.none();
 
     /** One invocation owns one analyzer instance; the static API prevents accidental state reuse. */
@@ -72,6 +75,8 @@ public final class JavaHttpAnalyzer {
             });
         }
         for (Path file : files) scan(root, file);
+        pendingTypes.forEach(Runnable::run);
+        pendingTypes.clear();
         // Effective-route identity may merge declarations with different path provenance.
         // Retain all candidates, but never let whichever file was scanned first hide that conflict.
         for (Entry entry : entries.values()) if (entry.hasPathConflict()) {
@@ -136,7 +141,15 @@ public final class JavaHttpAnalyzer {
         ProgressEvents.parsed(file,unit);
         Names names = new Names(unit);
         String pkg = unit.getPackageDeclaration().map(p -> p.getNameAsString() + ".").orElse("");
-        for (TypeDeclaration<?> type : unit.getTypes()) scanType(type, pkg + type.getNameAsString(), name, names);
+        for (TypeDeclaration<?> type : unit.getTypes()) {
+            String id = pkg + type.getNameAsString();
+            if (!declaredTypes.add(id)) controllerDefinitions.remove(id);
+            else if (type instanceof AnnotationDeclaration && type.getAnnotations().stream()
+                    .anyMatch(a -> names.exact(a, WEB + "RestController") || names.exact(a, CONTROLLER)))
+                controllerDefinitions.put(id, name);
+            // Resolve only after all declarations (including duplicates) are known.
+            pendingTypes.add(() -> scanType(type, id, name, names));
+        }
         // Local classes have no stable source-qualified identity in this contract.
         for (TypeDeclaration<?> type : unit.findAll(TypeDeclaration.class)) {
             if (!(type.getParentNode().orElse(null) instanceof CompilationUnit)
@@ -149,23 +162,24 @@ public final class JavaHttpAnalyzer {
 
     private void scanType(TypeDeclaration<?> type, String className, String file, Names names) {
         apiSources.add(new ApiDocExtractor.Source(className, file, type));
-        boolean controller = false;
+        String packageName = type.findCompilationUnit().flatMap(CompilationUnit::getPackageDeclaration)
+                .map(p -> p.getNameAsString()).orElse("");
+        Set<String> controllerAnnotations = rules.controllerAnnotations(packageName, controllerDefinitions);
+        controllerAnnotations.removeIf(id -> type.getAnnotations().stream().noneMatch(a -> names.exact(a, id)));
+        boolean controller = !controllerAnnotations.isEmpty();
         for (AnnotationExpr a : type.getAnnotations()) {
             if (names.isController(a)) controller = true;
             else if (Set.of("Controller", "RestController").contains(a.getName().getIdentifier()) && names.ambiguous(a))
                 diagnostic("ANNOTATION_IDENTITY_UNRESOLVED", "无法仅凭源码导入确定控制器注解身份，未将其作为控制器。", evidence(file, a));
         }
         if (controller) {
-            String packageName = type.findCompilationUnit().flatMap(CompilationUnit::getPackageDeclaration)
-                    .map(p -> p.getNameAsString()).orElse("");
-            Set<String> controllerAnnotations = new HashSet<>();
             for (AnnotationExpr a : type.getAnnotations()) {
                 if (names.matches(a, WEB + "RestController")) controllerAnnotations.add(WEB + "RestController");
                 if (names.matches(a, CONTROLLER)) controllerAnnotations.add(CONTROLLER);
             }
             List<AnnotationExpr> classMappings = mappings(type.getAnnotations(), file, names);
             boolean unknownClassAnnotation = type.getAnnotations().stream()
-                    .filter(a -> !names.isController(a) && !MAPPINGS.contains(a.getName().getIdentifier()))
+                    .filter(a -> controllerAnnotations.stream().noneMatch(id -> names.matches(a, id)) && !MAPPINGS.contains(a.getName().getIdentifier()))
                     .anyMatch(names::customAnnotation);
             List<Mapping> bases = new ArrayList<>();
             boolean invalidClass = false;
@@ -388,6 +402,10 @@ public final class JavaHttpAnalyzer {
         private final Set<String> declared = new HashSet<>();
         Names(CompilationUnit unit) { this.unit = unit; unit.findAll(TypeDeclaration.class).forEach(t -> declared.add(t.getNameAsString())); }
         boolean isController(AnnotationExpr a) { return matches(a, WEB + "RestController") || matches(a, CONTROLLER); }
+        boolean exact(AnnotationExpr a, String qualified) {
+            return a.getNameAsString().equals(qualified) || (matches(a, qualified) && unit.getImports().stream()
+                    .anyMatch(i -> !i.isStatic() && !i.isAsterisk() && i.getNameAsString().equals(qualified)));
+        }
         boolean matches(AnnotationExpr a, String qualified) {
             return a.getNameAsString().equals(qualified) || (a.getNameAsString().equals(qualified.substring(qualified.lastIndexOf('.') + 1)) && importsType(qualified));
         }

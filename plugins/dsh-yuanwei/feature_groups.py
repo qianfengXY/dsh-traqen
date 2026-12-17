@@ -42,20 +42,24 @@ def plan(inputs, snapshot, directory, cache, *, force=False, verified_fingerprin
         raise ValueError('Verified fingerprint bundle required')
     request_bytes = sum(len(chunk) for chunk in ai._json_chunks(inputs['modelInput']))
     original_bytes = sum(len(chunk) for chunk in ai._json_chunks(inputs))
-    if not force and request_bytes <= SINGLE_BYTES and original_bytes <= 8 * 1024 * 1024:
-        return {'mode': 'single', 'inputBytes': request_bytes, 'groupCount': 1, 'estimatedCalls': 1,
-                'estimatedInputTokens': (request_bytes + 2) // 3, 'groups': []}
     graph = inputs['index']
+    nodes = {n['id']: n for n in graph['nodes']}
+    entries = sorted((n for n in nodes.values() if n['kind'] == 'entrypoint' and n.get('sourceSet') != 'test'), key=lambda n: n['id'])
+    if not entries:
+        return {'mode': 'grouped', 'version': VERSION, 'inputBytes': request_bytes,
+                'groupCount': 0, 'entryCount': 0, 'groups': [], 'diagnostic': 'NO_ENTRYPOINTS',
+                'estimatedCalls': 0, 'estimatedInputTokens': 0}
+    if not force and request_bytes <= SINGLE_BYTES and original_bytes <= 8 * 1024 * 1024:
+        return {'mode': 'single', 'inputBytes': request_bytes, 'groupCount': 1, 'entryCount': len(entries), 'estimatedCalls': 1,
+                'estimatedInputTokens': (request_bytes + 2) // 3, 'groups': []}
     fp = verified_fingerprints
     file_facts = verified_facts
-    nodes = {n['id']: n for n in graph['nodes']}
     anchors = {a['node']: a['evidence'] for a in ai.binding_evidence(graph)}
     edges = graph['edges']
     adjacency = {}
     for e in edges:
         if not e.get('mocked') and e['kind'] in ('handled_by', 'calls', 'implemented_by', 'accesses'):
             adjacency.setdefault(e['from'], []).append(e)
-    entries = sorted((n for n in nodes.values() if n['kind'] == 'entrypoint' and n.get('sourceSet') != 'test'), key=lambda n: n['id'])
     buckets, scopes, texts = {}, {}, {}
     def scope(entry_ids):
         found, todo = set(entry_ids), list(entry_ids)
@@ -140,7 +144,7 @@ def plan(inputs, snapshot, directory, cache, *, force=False, verified_fingerprin
     public = [{'id': g['id'], 'key': g['key'], 'entryIds': g['entryIds'], 'inputBytes': g['inputBytes'], 'contentHash': g['contentHash'], 'file': g['file']} for g in groups]
     return {'mode': 'grouped', 'version': VERSION, 'inputBytes': request_bytes, 'originalArtifactBytes': original_bytes,
             'groupBudgetBytes': GROUP_BYTES, 'groupCount': len(groups), 'entryCount': len(entries), 'groups': public,
-            'estimatedCalls': len(groups) + 1, 'estimatedInputTokens': (sum(g['inputBytes'] for g in groups) + 2) // 3,
+            'estimatedCalls': len(groups) + 1 if groups else 0, 'estimatedInputTokens': (sum(g['inputBytes'] for g in groups) + 2) // 3,
             'estimateNote': 'UTF-8 bytes / 3 approximation, not tokenizer billing; summary + failed-group repair extra'}
 
 

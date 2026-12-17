@@ -518,3 +518,29 @@ for (const legacy of [true,false]) test(`T96b preview without reuse: ${legacy?'0
   await assert.rejects(engine.preview(state,selection,'update'),/请先完成增量分析/);
   assert.deepEqual(h.events,[]); await h.unchanged(before);
 });
+
+for (const featureMode of ['generate', 'regenerate', 'update']) test(`zero entries: ${featureMode}`, async t => {
+  const h = await fixture(t), {engine, state, cacheRoot} = h;
+  const previous = featureMode === 'generate' ? null : await h.seed(true);
+  let calls = 0;
+  const ai = engine.ai = new AIFeatureService({cacheRoot, llm: {stream() { calls++; throw Error('unexpected stream'); }}});
+  ai.prepare = async () => ({inputs: {groupPlan: {mode:'grouped', entryCount:0, groupCount:0, groups:[]}}});
+  engine.start(state, {manual:true, selection, plan:{featureMode, existingTree: previous ? {buildId:state.buildId} : undefined}});
+  await h.settle();
+  assert.equal(state.analysis.state,'failed');
+  assert.equal(state.analysis.error.code,'NO_ENTRYPOINTS',state.analysis.error.message);
+  assert.match(state.analysis.error.message,/source-rules\.json/);
+  assert.equal(state.analysis.codePublished,true);
+  assert.equal(state.analysis.repairAttempted,false);
+  assert.equal(state.analysis.progress.model.callsEstimated,0);
+  assert.equal(calls,0);
+  assert.equal(JSON.parse(await fs.readFile(path.join(state.cache,'last-good.json'))).buildId,state.buildId);
+  const pointer = path.join(state.cache,'ai-last-good.json');
+  if (previous) assert.equal(await fs.readFile(pointer,'utf8'),previous.ai);
+  else await assert.rejects(fs.stat(pointer),{code:'ENOENT'});
+  state.publishedScale = {httpEndpoints:0,scheduledJobs:0};
+  ai.planIdentity = async () => 'fixture';
+  const estimate = await ai.estimatePlan(state,selection,'generate',{scaleOnly:true});
+  assert.equal(estimate.estimatedCalls,0);
+  assert.equal(estimate.diagnostic,'NO_ENTRYPOINTS');
+});

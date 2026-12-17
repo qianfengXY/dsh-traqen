@@ -1,6 +1,6 @@
 {
   "name": "dsh-yuanwei",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "description": "按图寻源：按需全量分析已提交 Java 工程，展示阶段进度；打开只读结果，自动更新默认关闭。",
@@ -65,6 +65,7 @@
     "feature_groups.py",
     "group_bridge.py",
     "source-rules.json",
+    "source-rules.example.json",
     "feature_reuse.py",
     "product_incremental.py",
     "ai_bridge.py",
