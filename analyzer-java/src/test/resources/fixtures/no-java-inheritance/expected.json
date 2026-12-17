@@ -56,7 +56,7 @@
   } ],
   "diagnostics" : [ {
     "code" : "INHERITANCE_NOT_ANALYZED",
-    "message" : "不提取父类或接口继承的映射；仅分析本类直接声明的方法，候选边降为未解析。",
+    "message" : "不提取父类继承的映射，候选边降为未解析。",
     "evidence" : {
       "file" : "src/main/java/Fixture.java",
       "startLine" : 6,

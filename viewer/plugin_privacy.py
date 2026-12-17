@@ -91,6 +91,12 @@ def _transport_index(index):
             item['description'] = HIDDEN
         if 'basis' in node:
             item['basis'] = [{**_evidence(ev), 'snippet': HIDDEN} for ev in node['basis']]
+        if 'interfaceHashes' in node:
+            hashes = node['interfaceHashes']
+            if not isinstance(hashes, list) or not hashes or not all(
+                    isinstance(h, str) and re.fullmatch('[0-9a-f]{64}', h) for h in hashes):
+                raise ValueError('Invalid interface fingerprint')
+            item['interfaceHashes'] = list(hashes)
         if 'dataOperation' in node:
             item['dataOperation'] = _operation(node['dataOperation'])
         if 'unresolvedCalls' in node:

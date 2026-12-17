@@ -67,6 +67,18 @@ class VerificationReportTests(unittest.TestCase):
         with self.assertRaisesRegex(bridge.VerificationReportError, '^Verification report rejected$'):
             call()
 
+    def test_windows_report_split_clocks(self):
+        original = os.fstat
+        def handle(fd):
+            info = original(fd)
+            values = {k: getattr(info, k) for k in dir(info) if k.startswith('st_')}
+            values['st_ctime_ns'] += 12345
+            return types.SimpleNamespace(**values)
+        with patch('code_index._WINDOWS', True), patch('os.fstat', handle):
+            bridge.publish_verification_report(self.args, self.report)
+        self.assertEqual(json.loads(self.target.read_bytes()), self.report)
+        self.assertEqual(list(self.directory.glob('.*.tmp')), [])
+
     def test_complete_report_and_receipt(self):
         receipt = bridge.publish_verification_report(self.args, self.report)
         data = self.target.read_bytes()
@@ -236,6 +248,10 @@ class VerificationReportTests(unittest.TestCase):
         self.assertNotIn('secret', stderr.getvalue())
         self.assertNotIn('FEATURE_VERIFICATION_FAILED', stderr.getvalue())
         self.assertIn('CODE_VERIFY', stderr.getvalue())
+        from diagnostics import MARKER_PREFIX
+        frame = json.loads(stderr.getvalue().split(MARKER_PREFIX)[1])
+        self.assertEqual((frame['module'], frame['kind']), ('analysis_bridge', 'OSError'))
+        self.assertGreater(frame['line'], 0)
 
 
 if __name__ == '__main__':

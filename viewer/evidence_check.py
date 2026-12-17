@@ -557,6 +557,37 @@ def _exercise_context(source, node, ref):
         raise ValueError('source test has no direct lexical invocation of the cited helper')
 
 
+def _interface_proof(source, edge, entry, handler, ref):
+    proof = edge['interfaceMappings']
+    if not isinstance(proof, list) or not proof or ref not in entry.get('declarations', []):
+        raise ValueError('missing implementation or interface declaration')
+    for item in proof:
+        location = item['evidence']
+        text = _mask_java(_without_comments(source.citation(location)))
+        if location not in entry['declarations']:
+            raise ValueError('interface citation not bound to entry')
+        file = location['file']
+        start, body, _, _ = source.class_tokens(file, item['owner'])
+        parser = source.parser(file)
+        declarations = [i for i in range(start, body - 1) if parser.tokens[i][0] == 'interface'
+                        and parser.tokens[i + 1][0] == item['owner'].split('.')[-1]]
+        if len(declarations) != 1:
+            raise ValueError('mapping owner is not an interface')
+        scope = item['scope']
+        annotation = {'type': 'RequestMapping', 'method': '(?:Get|Post|Put|Delete|Patch|Request)Mapping',
+                      'parameter': '(?:RequestBody|RequestHeader|PathVariable|RequestParam)'}[scope]
+        if not re.search(r'@(?:org\.springframework\.web\.bind\.annotation\.)?' + annotation + r'\b', text):
+            raise ValueError('interface annotation missing')
+        if scope == 'type':
+            if not parser.line(start) <= location['startLine'] <= location['endLine'] <= parser.line(declarations[0]):
+                raise ValueError('annotation outside interface header')
+        elif not any(d['name'] == _method_name(handler) and parser.parent[d['nameToken']] == body
+                     and d['header'] <= location['startLine'] <= location['endLine'] <= d['end']
+                     and (scope == 'parameter' or location['endLine'] <= d['line'])
+                     for d in source.declarations(file)):
+            raise ValueError('annotation outside matching interface method')
+
+
 def _check_reference(source, edge, a, b, ref):
     raw = _without_comments(source.citation(ref))
     code = _mask_java(raw)
@@ -610,6 +641,8 @@ def _check_reference(source, edge, a, b, ref):
         target_ref = b.get('evidence', {})
         if target_ref.get('file') != ref['file'] or not (target_ref.get('startLine', 0) <= candidates[0]['line'] <= target_ref.get('endLine', 0)):
             raise ValueError('method declaration does not belong to indexed target source range')
+        if kind == 'handled_by' and 'interfaceMappings' in edge:
+            _interface_proof(source, edge, a, b, ref)
         if kind == 'implemented_by' and _method_name(a) != _method_name(b):
             raise ValueError('interface and implementation method names differ')
     elif kind == 'reads_config':

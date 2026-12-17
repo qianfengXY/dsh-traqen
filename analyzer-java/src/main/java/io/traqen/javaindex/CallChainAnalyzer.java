@@ -2835,6 +2835,7 @@ public final class CallChainAnalyzer {
         Edge edge = edges.computeIfAbsent(from + "\u0000" + to + "\u0000" + kind,
                 k -> new Edge(from, to, kind, (String) input.get("origin"), (String) input.get("certainty")));
         edge.add((String) input.get("certainty"), map(input.get("evidence")), (String) input.get("operation"));
+        if (input.containsKey("interfaceMappings")) edge.interfaceMappings = maps(input.get("interfaceMappings"));
         if (input.containsKey("evidences")) for (Map<String, Object> e : maps(input.get("evidences"))) edge.add(edge.certainty, e, null);
         if (input.containsKey("operations")) for (Object op : (List<?>) input.get("operations")) edge.operations.add((String) op);
         if (input.containsKey("candidates")) for (Object candidate : (List<?>) input.get("candidates")) edge.candidates.add((String) candidate);
@@ -2844,6 +2845,7 @@ public final class CallChainAnalyzer {
         final String from, to, kind, origin;
         String certainty;
         boolean async;
+        List<Map<String, Object>> interfaceMappings;
         String trigger, rule;
         Boolean mocked;
         final SortedMap<String, Map<String, Object>> evidences = new TreeMap<>();
@@ -2867,6 +2869,7 @@ public final class CallChainAnalyzer {
                 result.put("resolution", "overload_independent");
                 result.put("candidates", new ArrayList<>(candidates));
             }
+            if (interfaceMappings != null) result.put("interfaceMappings", interfaceMappings);
             if (mocked != null) result.put("mocked", mocked);
             if (async) result.put("async", true);
             if (trigger != null) { result.put("trigger", trigger); result.put("rule", rule); }

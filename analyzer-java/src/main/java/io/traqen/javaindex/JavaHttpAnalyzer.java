@@ -6,6 +6,7 @@ import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeArguments;
 import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -31,6 +32,9 @@ public final class JavaHttpAnalyzer {
     private final Map<String, String> controllerDefinitions = new HashMap<>();
     private final Set<String> declaredTypes = new HashSet<>();
     private final List<Runnable> pendingTypes = new ArrayList<>();
+    private final Map<String, Owner> owners = new HashMap<>();
+    private final Set<String> duplicates = new HashSet<>();
+    private final Map<Parameter, ApiDocExtractor.Binding> bindings = new IdentityHashMap<>();
     private FrameworkRules rules = FrameworkRules.none();
 
     /** One invocation owns one analyzer instance; the static API prevents accidental state reuse. */
@@ -100,7 +104,7 @@ public final class JavaHttpAnalyzer {
                 .thenComparingInt(d -> (Integer) evidenceOf(d).get("endLine")));
         List<Map<String, Object>> uniqueDiagnostics = new ArrayList<>(new LinkedHashSet<>(diagnostics));
         Map<String, Object> document = IndexDocument.document(repo, commit, new ArrayList<>(roots), nodes, new ArrayList<>(edges.values()), uniqueDiagnostics);
-        ApiDocExtractor.enrich(document, apiSources);
+        ApiDocExtractor.enrich(document, apiSources, bindings);
         return document;
     }
 
@@ -147,6 +151,7 @@ public final class JavaHttpAnalyzer {
             else if (type instanceof AnnotationDeclaration && type.getAnnotations().stream()
                     .anyMatch(a -> names.exact(a, WEB + "RestController") || names.exact(a, CONTROLLER)))
                 controllerDefinitions.put(id, name);
+            register(new Owner(id, name, type, names));
             // Resolve only after all declarations (including duplicates) are known.
             pendingTypes.add(() -> scanType(type, id, name, names));
         }
@@ -157,6 +162,159 @@ public final class JavaHttpAnalyzer {
                 for (AnnotationExpr a : type.getAnnotations()) if (names.isController(a))
                     diagnostic("LOCAL_CONTROLLER_UNSUPPORTED", "局部控制器类不具有本版支持的稳定类名，未提取。", evidence(name, type));
             }
+        }
+    }
+
+    private record Owner(String id, String file, TypeDeclaration<?> type, Names names) {
+        String pkg() { return names.unit.getPackageDeclaration().map(p -> p.getNameAsString() + ".").orElse(""); }
+    }
+    private void register(Owner owner) {
+        if (owners.putIfAbsent(owner.id, owner) != null) duplicates.add(owner.id);
+        for (var member : owner.type.getMembers()) if (member instanceof TypeDeclaration<?> nested)
+            register(new Owner(owner.id + "." + nested.getNameAsString(), owner.file, nested, owner.names));
+    }
+
+    // Only lexical identities: never search the project for a unique simple-name match.
+    private String identity(String name, Owner context) {
+        int dot = name.indexOf('.');
+        String head = dot < 0 ? name : name.substring(0, dot);
+        var imports = context.names.unit.getImports().stream().filter(i -> !i.isAsterisk()
+                && i.getName().getIdentifier().equals(head)).toList();
+        String local = context.pkg() + head;
+        String id;
+        if (!imports.isEmpty()) {
+            if (imports.size() != 1 || imports.get(0).isStatic() || context.names.declared.contains(head)) return null;
+            id = imports.get(0).getNameAsString() + name.substring(head.length());
+        } else if (owners.containsKey(local)) {
+            if (context.names.unit.findAll(TypeDeclaration.class).stream().anyMatch(t -> t.getNameAsString().equals(head)
+                    && !(t.getParentNode().orElse(null) instanceof CompilationUnit))) return null;
+            id = context.pkg() + name;
+        } else if (context.names.declared.contains(head)) return null;
+        else if (dot >= 0) id = name;
+        else if (Set.of("String", "Integer", "Long", "Double", "Boolean", "Short", "Character", "Float", "Byte", "Object", "Number", "Void", "CharSequence").contains(name))
+            id = "java.lang." + name;
+        else return null;
+        return duplicates.contains(id) ? null : id;
+    }
+
+    private String parameterType(Type type, Owner context, Map<String, String> variables) {
+        if (type.isPrimitiveType()) return type.asString();
+        if (type.isArrayType()) {
+            String component = parameterType(type.asArrayType().getComponentType(), context, variables);
+            return component == null ? null : component + "[]";
+        }
+        if (!type.isClassOrInterfaceType()) return null;
+        String name = type.asClassOrInterfaceType().getNameWithScope();
+        return variables.containsKey(name) ? variables.get(name) : identity(name, context);
+    }
+
+    private record Contract(Owner owner, Map<String, String> variables) {}
+    private enum Match { YES, NO, UNKNOWN }
+    private Match overrides(MethodDeclaration method, Owner impl, MethodDeclaration other, Contract contract) {
+        if (!method.getName().equals(other.getName()) || method.getParameters().size() != other.getParameters().size()
+                || other.isStatic() || other.isPrivate()) return Match.NO;
+        if (!method.getTypeParameters().isEmpty() || !other.getTypeParameters().isEmpty()) return Match.UNKNOWN;
+        boolean unknown = false;
+        for (int i = 0; i < method.getParameters().size(); i++) {
+            Parameter a = method.getParameter(i), b = other.getParameter(i);
+            String left = parameterType(a.getType(), impl, Map.of());
+            String right = parameterType(b.getType(), contract.owner, contract.variables);
+            if (left == null || right == null) unknown = true;
+            else if (!(left + (a.isVarArgs() ? "[]" : "")).equals(right + (b.isVarArgs() ? "[]" : ""))) return Match.NO;
+        }
+        return unknown ? Match.UNKNOWN : Match.YES;
+    }
+
+    private record Origin(Owner owner, AnnotationExpr annotation, Mapping mapping, MethodDeclaration method) {}
+    private void ambiguous(Owner owner, Node where) {
+        diagnostic("INTERFACE_MAPPING_AMBIGUOUS", "接口身份、覆盖关系或映射无法唯一确定，未合并该入口。", evidence(owner.file, where));
+    }
+    private static final Set<String> BINDINGS = Set.of("RequestBody", "PathVariable", "RequestParam", "RequestHeader");
+    private static List<AnnotationExpr> bindings(Parameter p, Owner owner) {
+        return p.getAnnotations().stream().filter(a -> BINDINGS.contains(a.getName().getIdentifier())
+                && owner.names.matches(a, WEB + a.getName().getIdentifier())).toList();
+    }
+    private final class Interfaces {
+        final Owner impl;
+        final Map<String, Contract> contracts = new LinkedHashMap<>();
+        final Set<String> visiting = new HashSet<>();
+        final List<Origin> prefixes = new ArrayList<>();
+        boolean incomplete;
+        Interfaces(Owner impl, boolean needPrefix) {
+            this.impl = impl;
+            if (!(impl.type instanceof ClassOrInterfaceDeclaration c) || c.getImplementedTypes().isEmpty()) return;
+            if (duplicates.contains(impl.id)) incomplete = true;
+            for (var ref : c.getImplementedTypes()) visit(ref, new Contract(impl, Map.of()));
+            if (needPrefix) for (Contract contract : contracts.values()) {
+                Owner o = contract.owner;
+                for (var a : o.type.getAnnotations()) if (MAPPINGS.contains(a.getName().getIdentifier())) {
+                    if (o.names.matches(a, WEB + "RequestMapping")) prefixes.add(new Origin(o, a, mapping(a, o.file, o.names), null));
+                    else if (o.names.ambiguous(a) || o.names.matches(a, WEB + a.getName().getIdentifier())) incomplete = true;
+                }
+            }
+            if (conflict(prefixes)) incomplete = true;
+            if (incomplete) ambiguous(impl, impl.type);
+        }
+        void visit(ClassOrInterfaceType ref, Contract from) {
+            String id = identity(ref.getNameWithScope(), from.owner);
+            Owner o = owners.get(id);
+            if (o == null || !(o.type instanceof ClassOrInterfaceDeclaration c) || !c.isInterface()
+                    || (!c.isPublic() && !o.pkg().equals(from.owner.pkg())) || visiting.contains(id) || visiting.size() >= 128) {
+                incomplete = true;
+                return;
+            }
+            var args = ref.getTypeArguments().orElseGet(NodeList::new);
+            if (args.size() != c.getTypeParameters().size()) { incomplete = true; return; }
+            Map<String, String> variables = new HashMap<>();
+            for (int i = 0; i < args.size(); i++) variables.put(c.getTypeParameter(i).getNameAsString(),
+                    parameterType(args.get(i), from.owner, from.variables));
+            Contract next = new Contract(o, variables);
+            Contract prior = contracts.putIfAbsent(id, next);
+            if (prior != null) { if (!prior.variables.equals(variables)) incomplete = true; return; }
+            visiting.add(id);
+            for (var parent : c.getExtendedTypes()) visit(parent, next);
+            visiting.remove(id);
+        }
+        boolean conflict(List<Origin> origins) {
+            if (origins.isEmpty()) return false;
+            Mapping first = origins.get(0).mapping;
+            return origins.stream().anyMatch(o -> !first.equals(o.mapping) || !o.mapping.safe
+                    || o.mapping.paths.stream().anyMatch(p -> !p.resolved));
+        }
+        boolean collect(MethodDeclaration method, List<Origin> inherited, List<Origin> parameters, boolean local) {
+            // Spring can invoke interface defaults; without a concrete implementation
+            // declaration there is no implementation anchor in this source contract.
+            if (incomplete || !method.isPublic() || method.isStatic() || method.getBody().isEmpty()) return true;
+            Map<Parameter, ApiDocExtractor.Binding> found = new IdentityHashMap<>();
+            for (Contract contract : contracts.values()) {
+                Owner o = contract.owner;
+                for (MethodDeclaration candidate : o.type.getMethodsByName(method.getNameAsString())) {
+                    Match match = overrides(method, impl, candidate, contract);
+                    if (match == Match.NO) continue;
+                    if (!local) {
+                        var mappings = mappings(candidate.getAnnotations(), o.file, o.names);
+                        if (mappings.size() > 1 || candidate.getAnnotations().stream().anyMatch(a -> MAPPINGS.contains(a.getName().getIdentifier())
+                                && !mappings.contains(a) && o.names.ambiguous(a))) return false;
+                        for (var a : mappings) {
+                            if (match == Match.UNKNOWN) return false;
+                            inherited.add(new Origin(o, a, mapping(a, o.file, o.names), candidate));
+                        }
+                    }
+                    for (int i = 0; i < method.getParameters().size(); i++) {
+                        Parameter p = method.getParameter(i);
+                        if (!bindings(p, impl).isEmpty()) continue;
+                        for (var a : bindings(candidate.getParameter(i), o)) {
+                            if (match == Match.UNKNOWN) return false;
+                            parameters.add(new Origin(o, a, null, candidate));
+                            var previous = found.putIfAbsent(p, new ApiDocExtractor.Binding(o.file, a));
+                            if (previous != null && !previous.annotation().equals(a)) return false;
+                        }
+                    }
+                }
+            }
+            if (conflict(inherited)) return false;
+            bindings.putAll(found);
+            return true;
         }
     }
 
@@ -172,7 +330,7 @@ public final class JavaHttpAnalyzer {
             else if (Set.of("Controller", "RestController").contains(a.getName().getIdentifier()) && names.ambiguous(a))
                 diagnostic("ANNOTATION_IDENTITY_UNRESOLVED", "无法仅凭源码导入确定控制器注解身份，未将其作为控制器。", evidence(file, a));
         }
-        if (controller) {
+        if (controller && !(type instanceof ClassOrInterfaceDeclaration api && api.isInterface())) {
             for (AnnotationExpr a : type.getAnnotations()) {
                 if (names.matches(a, WEB + "RestController")) controllerAnnotations.add(WEB + "RestController");
                 if (names.matches(a, CONTROLLER)) controllerAnnotations.add(CONTROLLER);
@@ -191,13 +349,28 @@ public final class JavaHttpAnalyzer {
             }
             if (bases.isEmpty()) bases.add(Mapping.empty());
             if (classMappings.size() > 1) diagnostic("MULTIPLE_CLASS_MAPPINGS", "同一类存在多个映射注解，保留全部候选但不判定运行时选择。", evidence(file, type));
-            boolean inheritance = type instanceof ClassOrInterfaceDeclaration c
-                    && (!c.getExtendedTypes().isEmpty() || !c.getImplementedTypes().isEmpty());
+            Owner impl = new Owner(className, file, type, names);
+            Interfaces interfaces = new Interfaces(impl, classMappings.isEmpty());
+            if (!interfaces.prefixes.isEmpty()) bases = List.of(interfaces.prefixes.get(0).mapping);
+            boolean inheritance = type instanceof ClassOrInterfaceDeclaration c && !c.getExtendedTypes().isEmpty();
             if (inheritance)
-                diagnostic("INHERITANCE_NOT_ANALYZED", "不提取父类或接口继承的映射；仅分析本类直接声明的方法，候选边降为未解析。", evidence(file, type));
+                diagnostic("INHERITANCE_NOT_ANALYZED", "不提取父类继承的映射，候选边降为未解析。", evidence(file, type));
             for (BodyDeclaration<?> member : type.getMembers()) if (member instanceof MethodDeclaration method) {
                 List<AnnotationExpr> annotations = mappings(method.getAnnotations(), file, names);
-                if (annotations.isEmpty()) continue;
+                if (interfaces.incomplete && (classMappings.isEmpty() || annotations.isEmpty())) continue;
+                List<Origin> inherited = new ArrayList<>();
+                List<Origin> parameters = new ArrayList<>();
+                if (!interfaces.collect(method, inherited, parameters, !annotations.isEmpty())) { ambiguous(impl, method); continue; }
+                if (annotations.isEmpty() && inherited.isEmpty()) continue;
+                if (!inherited.isEmpty()) annotations = List.of(inherited.get(0).annotation);
+                List<Origin> origins = new ArrayList<>(interfaces.prefixes);
+                origins.addAll(inherited);
+                origins.addAll(parameters);
+                if (!origins.isEmpty() && (classMappings.size() > 1 || annotations.size() > 1 || invalidClass
+                        || type.getAnnotations().stream().anyMatch(a -> unresolvedMapping(a, names))
+                        || method.getAnnotations().stream().anyMatch(a -> unresolvedMapping(a, names)))) {
+                    ambiguous(impl, method); continue;
+                }
                 if (annotations.size() > 1) diagnostic("MULTIPLE_METHOD_MAPPINGS", "同一方法存在多个映射注解，保留全部候选但不判定运行时选择。", evidence(file, method));
                 List<String> params = method.getParameters().stream().map(p -> erased(p.getType()) + (p.isVarArgs() ? "..." : "")).toList();
                 String id = "java:" + className + "#" + method.getNameAsString() + "(" + String.join(",", params) + ")";
@@ -215,19 +388,25 @@ public final class JavaHttpAnalyzer {
                 boolean collision = ambiguousSymbols.contains(id);
                 symbols.putIfAbsent(id, symbol);
                 for (AnnotationExpr annotation : annotations) {
-                    Mapping local = mapping(annotation, file, names);
+                    Mapping local = inherited.isEmpty() ? mapping(annotation, file, names) : inherited.get(0).mapping;
                     for (Mapping base : bases) {
                         List<String> verbs = local.methodsSpecified ? local.verbs : base.verbs;
                         boolean safe = base.safe && local.safe && !invalidClass && !inheritance && !unknownClassAnnotation
                                 && classMappings.size() <= 1 && annotations.size() == 1 && !collision;
                         for (PathPart a : base.paths) for (PathPart b : local.paths) for (String verb : verbs)
-                            addEntry(verb, a, b, id, evidence(file, annotation), safe, packageName, controllerAnnotations);
+                            addEntry(verb, a, b, id, evidence(inherited.isEmpty() ? file : inherited.get(0).owner.file, annotation),
+                                    safe, packageName, controllerAnnotations, origins, method, file);
                     }
                 }
             }
         }
         for (BodyDeclaration<?> member : type.getMembers()) if (member instanceof TypeDeclaration<?> child)
             scanType(child, className + "." + child.getNameAsString(), file, names);
+    }
+
+    private static boolean unresolvedMapping(AnnotationExpr a, Names names) {
+        String name = a.getName().getIdentifier();
+        return MAPPINGS.contains(name) && !names.matches(a, WEB + name) && names.ambiguous(a);
     }
 
     private List<AnnotationExpr> mappings(List<AnnotationExpr> annotations, String file, Names names) {
@@ -327,7 +506,7 @@ public final class JavaHttpAnalyzer {
     }
 
     private void addEntry(String verb, PathPart base, PathPart local, String symbol, Map<String, Object> e, boolean safe,
-                          String packageName, Set<String> annotations) {
+                          String packageName, Set<String> annotations, List<Origin> origins, MethodDeclaration method, String file) {
         boolean declaredResolved = base.resolved && local.resolved;
         String declaredPath = declaredResolved ? normalize(base.value + "/" + local.value) : (!local.resolved ? local.raw : base.raw);
         FrameworkRules.Decision decision = rules.apply(packageName, annotations, declaredPath, declaredResolved);
@@ -353,6 +532,20 @@ public final class JavaHttpAnalyzer {
                     "origin", "declared_rule", "certainty", decision.valid() && resolved ? "certain" : "unresolved", "evidence", e));
         }
         Map<String, Object> previous = edges.get(key);
+        if (!origins.isEmpty()) {
+            var proof = new ArrayList<Map<String, Object>>();
+            for (Origin origin : origins) {
+                var ref = evidence(origin.owner.file, origin.annotation);
+                entry.declarations.put(evidenceKey(ref), ref);
+                proof.add(object("owner", origin.owner.id, "scope", origin.method == null ? "type" : origin.mapping == null ? "parameter" : "method", "evidence", ref));
+                entry.contracts.add(SourceFingerprints.hash(origin.method == null ? origin.annotation : origin.method));
+            }
+            e = evidence(file, method);
+            entry.declarations.put(evidenceKey(e), e);
+            if (previous == null) edges.put(key, object("from", id, "to", symbol, "kind", "handled_by", "origin", "derived",
+                    "certainty", certainty, "evidence", e, "interfaceMappings", proof));
+            return;
+        }
         if (previous == null) edges.put(key, object("from", id, "to", symbol, "kind", "handled_by", "origin", "derived", "certainty", certainty, "evidence", e));
         else {
             if (certainty.equals("unresolved")) previous.put("certainty", "unresolved");
@@ -375,6 +568,7 @@ public final class JavaHttpAnalyzer {
         final String id, verb, path;
         String certainty = "certain";
         final boolean resolved;
+        final SortedSet<String> contracts = new TreeSet<>();
         final SortedMap<String, Map<String, Object>> declarations = new TreeMap<>(), inputs = new TreeMap<>(), candidates = new TreeMap<>();
         Entry(String id, String verb, String path, boolean resolved) {
             this.id = id; this.verb = verb; this.path = path; this.resolved = resolved;
@@ -390,6 +584,7 @@ public final class JavaHttpAnalyzer {
             Map<String, Object> result = object("id", id, "kind", "entrypoint", "protocol", "http", "httpMethod", verb, "path", path,
                     "pathResolved", resolved, "declaredPath", representative.get("declaredPath"), "pathOrigin", representative.get("pathOrigin"),
                     "certainty", certainty, "declaredIn", declarations.get(declarations.firstKey()), "declarations", new ArrayList<>(declarations.values()));
+            if (!contracts.isEmpty()) result.put("interfaceHashes", new ArrayList<>(contracts));
             if (!inputs.isEmpty()) result.put("pathInputs", new ArrayList<>(inputs.values()));
             if (hasPathConflict()) result.put("pathCandidates", new ArrayList<>(candidates.values()));
             return result;

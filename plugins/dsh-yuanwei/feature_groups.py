@@ -117,6 +117,9 @@ def plan(inputs, snapshot, directory, cache, *, force=False, verified_fingerprin
                      'facts': [{k: e[k] for k in ('from', 'to', 'kind', 'operation', 'operations', 'certainty', 'mocked') if k in e}
                                for e in edges if e['from'] in found and e['to'] in found],
                      'dataOperations': {nid: semantic(nodes[nid].get('dataOperation')) for nid in sorted(found) if nodes.get(nid, {}).get('dataOperation')}}
+        contracts = {nid: nodes[nid]['interfaceHashes'] for nid in ids if 'interfaceHashes' in nodes[nid]}
+        if contracts:
+            semantics['interfaces'] = contracts
         group_id = 'g_' + digest([key, ids])[:16]
         return {'id': group_id, 'key': key, 'entryIds': ids, 'scopeNodeIds': sorted(found),
                 'contentHash': digest(semantics), 'input': data, 'inputBytes': len(encoded(data)), 'bindingEvidence': {nid: anchors[nid] for nid in sorted(found) if nid in anchors}}

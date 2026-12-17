@@ -23,8 +23,16 @@ final class ApiDocExtractor {
     private final SortedMap<String, Source> sources = new TreeMap<>();
     private final Set<String> duplicates = new HashSet<>();
 
+    record Binding(String file, AnnotationExpr annotation) {}
+    private Map<Parameter, Binding> inherited;
+
     static void enrich(Map<String, Object> document, List<Source> input) {
+        enrich(document, input, Map.of());
+    }
+
+    static void enrich(Map<String, Object> document, List<Source> input, Map<Parameter, Binding> bindings) {
         ApiDocExtractor extractor = new ApiDocExtractor();
+        extractor.inherited = bindings;
         for (Source source : input) {
             if (extractor.sources.putIfAbsent(source.name(), source) != null) extractor.duplicates.add(source.name());
         }
@@ -56,6 +64,8 @@ final class ApiDocExtractor {
         for (Map<String, Object> node : nodes) {
             if (!"entrypoint".equals(node.get("kind")) || !"http".equals(node.get("protocol"))) continue;
             // A colliding route has no single truthful handler document; do not pick one arbitrarily.
+            // The later call-chain pass has new AST objects and no interface bindings.
+            if (inherited.isEmpty() && node.containsKey("interfaceHashes") && node.containsKey("apiDoc")) continue;
             node.remove("apiDoc");
             List<Handler> candidates = handlers.getOrDefault(node.get("id"), List.of()).stream().distinct().toList();
             if (candidates.size() == 1) node.put("apiDoc", document(candidates.get(0)));
@@ -94,6 +104,12 @@ final class ApiDocExtractor {
         for (Parameter parameter : method.getParameters()) {
             context.evidence(owner, parameter);
             AnnotationExpr body = annotation(parameter.getAnnotations(), owner, WEB + "RequestBody");
+            Binding inheritedBinding = inherited.get(parameter);
+            if (inheritedBinding != null) {
+                var a = inheritedBinding.annotation();
+                context.evidence(inheritedBinding.file(), a.getBegin().orElseThrow().line, a.getEnd().orElseThrow().line);
+                if (a.getName().getIdentifier().equals("RequestBody")) body = a;
+            }
             Type type = parameter.getType();
             if (body != null) {
                 doc.put("requestBody", object("type", raw(type), "fields", context.fields(type, owner, Map.of(), 1, Set.of())));
@@ -103,6 +119,8 @@ final class ApiDocExtractor {
             String location = "query";
             for (String candidate : List.of("RequestParam", "PathVariable", "RequestHeader")) {
                 AnnotationExpr found = annotation(parameter.getAnnotations(), owner, WEB + candidate);
+                if (inheritedBinding != null && candidate.equals(inheritedBinding.annotation().getName().getIdentifier()))
+                    found = inheritedBinding.annotation();
                 if (found != null) {
                     binding = found;
                     location = candidate.equals("PathVariable") ? "path" : candidate.equals("RequestHeader") ? "header" : "query";

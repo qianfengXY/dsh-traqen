@@ -290,7 +290,7 @@ def publish_verification_report(args, report):
     import os
     import tempfile
     from atomic_io import replace_atomic
-    from code_index import _path, _check, _directory_stamp, _stamp, _recheck
+    from code_index import _path, _check, _directory_stamp, _stamp, _recheck, _same_open
 
     temporary = None
     temporary_identity = None
@@ -349,7 +349,11 @@ def publish_verification_report(args, report):
             os.fsync(stream.fileno())
             written = os.fstat(stream.fileno())
             _check(written, directory=False)
-            if written.st_size != total or _stamp(temporary.lstat()) != _stamp(written):
+            # Windows path/handle ctime can differ. Compare across APIs once,
+            # then recheck both full stamps independently (including ctime).
+            named = temporary.lstat()
+            _check(named, directory=False)
+            if written.st_size != total or not _same_open(named, written):
                 raise ValueError()
             _recheck(chain)
             try:
@@ -358,6 +362,8 @@ def publish_verification_report(args, report):
                 current = None
             if (current is None) != (previous is None) or (
                     current is not None and _stamp(current) != _stamp(previous)):
+                raise ValueError()
+            if _stamp(temporary.lstat()) != _stamp(named) or _stamp(os.fstat(stream.fileno())) != _stamp(written):
                 raise ValueError()
         replace_atomic(temporary, target)
         temporary = None
@@ -402,7 +408,11 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except Exception as error:
-        print(diagnostic_marker(error, 'STAGE_WRITE' if isinstance(error, StageWriteError) else phase), file=sys.stderr)
+        # Keep transport exceptions opaque to callers, but locate the actual
+        # rejection rather than the common VerificationReportError wrapper.
+        cause = error.__context__ if isinstance(error, VerificationReportError) else None
+        print(diagnostic_marker(cause or error, 'STAGE_WRITE' if isinstance(error, StageWriteError) else phase,
+                                location=phase == 'CODE_VERIFY'), file=sys.stderr)
         return 2
 
 

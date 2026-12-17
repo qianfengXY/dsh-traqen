@@ -97,7 +97,7 @@ class ReleaseReadmeTest(unittest.TestCase):
         self.assertIn('dsh-traqen-0.1.99-test.tgz', text)
         self.assertIn('>=0.2.2-rc.4 <0.2.3-0', text)
         self.assertIn('>=24.10.0', text)
-        self.assertNotIn('dsh-traqen-0.1.5.tgz', text)
+        self.assertNotIn('dsh-traqen-0.1.6.tgz', text)
 
     def test_generic_coverage_is_rejected_even_with_correct_limit_and_support(self):
         for claim in ('覆盖常见 Spring MVC、Repository/JPA、MyBatis 与测试源码关联',

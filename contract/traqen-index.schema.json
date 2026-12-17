@@ -346,6 +346,10 @@
           }
         },
         "apiDoc": { "$ref": "#/$defs/apiDoc" },
+        "interfaceHashes": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        },
         "pathCandidates": {
           "type": "array",
           "minItems": 2,
@@ -496,6 +500,18 @@
         },
         "kind": {
           "const": "handled_by"
+        },
+        "interfaceMappings": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["owner", "scope", "evidence"],
+            "properties": {
+              "owner": { "type": "string", "minLength": 1 },
+              "scope": { "enum": ["type", "method", "parameter"] },
+              "evidence": { "$ref": "#/$defs/evidence" }
+            }
+          }
         },
         "origin": {
           "const": "derived"
