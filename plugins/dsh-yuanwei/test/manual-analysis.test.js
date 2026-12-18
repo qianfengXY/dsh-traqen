@@ -503,7 +503,8 @@ for (const legacy of [true,false]) test(`T96b preview without reuse: ${legacy?'0
   let projections=0;
   ai.refreshProjection = async () => { projections++; throw Error('Legacy input rejected'); };
   const fetch = makeFetchHandler({workspaceRegistry:{get:()=>h.workspace}},engine,undefined,{ai,models:{effective:()=>selection}});
-  for (const regenerate of [false,true]) {
+  await assert.rejects(engine.preview(state,selection),/TREE_VERIFY_FAILED/);
+  for (const regenerate of [true]) {
     const response = await fetch(new Request('http://localhost/api/yuanwei?workspace=fixture&file=analysis-preview.json'+(regenerate?'&regenerate=1':'')));
     const plan = await response.json();
     assert.equal(response.status,200,JSON.stringify(plan));
@@ -514,7 +515,7 @@ for (const legacy of [true,false]) test(`T96b preview without reuse: ${legacy?'0
     const fresh = await engine.featurePlan(state,regenerate,plan.confirmation.generateFeatures,{refresh:true});
     assert.equal(fresh.featureMode,plan.featureMode); assert.equal(fresh.existingTree,undefined);
   }
-  assert.equal(projections,legacy?0:4);
+  assert.equal(projections,legacy?0:3);
   await assert.rejects(engine.preview(state,selection,'update'),/请先完成增量分析/);
   assert.deepEqual(h.events,[]); await h.unchanged(before);
 });
@@ -545,7 +546,7 @@ for (const featureMode of ['generate', 'regenerate', 'update']) test(`zero entri
   assert.equal(estimate.diagnostic,'NO_ENTRYPOINTS');
 });
 
-test('T125 failed feature preparation retries pending work on current code as incremental',async t=>{
+for (const restored of [false,true]) test(`T125/T129 failed feature preparation retries pending work as incremental (restored=${restored})`,async t=>{
  const h=await fixture(t);await h.seed(true);const calls=await t70Pending(h);await h.commit();
  const update=h.engine.ai.updatePending;
  h.engine.ai.updatePending=async()=>{throw Error('prepare failed');};
@@ -553,6 +554,7 @@ test('T125 failed feature preparation retries pending work on current code as in
  await h.engine.analyze(h.state,selection,start.confirmation);await h.settle();
  assert.equal(h.state.analysis.state,'failed');assert.equal(h.state.analysis.codePublished,true);
  assert.equal(h.engine.getRuns(h.state).runs[0].outcome,'failed');
+ if(restored)h.state.analysis={state:'ready',codePublished:true};
  h.engine.ai.refreshProjection=async()=>{throw Error('projection failed');};
  await assert.rejects(h.engine.preview(h.state,selection),/待更新功能核对失败/);
  h.engine.ai.refreshProjection=async state=>{state.pendingProjection={sourceBuildId:state.buildId,commit:state.analyzedCommit,summary:{total:18,verified:15,pending:3,ownPending:1,descendantPending:2}};};
@@ -562,5 +564,13 @@ test('T125 failed feature preparation retries pending work on current code as in
  assert.equal(h.engine.status(h.state).analysis.featureSummary.verified,15);
  await h.engine.analyze(h.state,selection,p.confirmation);await h.settle();
  assert.equal(calls(),1);assert.equal(h.state.analysis.state,'ready');
+ assert.equal(h.engine.getRuns(h.state).runs.find(r=>r.runId===h.state.analysis.runId).kind,'incremental');
+});
+
+test('T129 explicit same-commit incremental intent survives confirmation', async t=>{
+ const h=await fixture(t); await h.seed(true);
+ const p=await h.engine.preview(h.state,selection,false,true,false,true);
+ assert.equal(p.confirmation.incrementalIntent,true);
+ await h.engine.analyze(h.state,selection,p.confirmation);await h.settle();
  assert.equal(h.engine.getRuns(h.state).runs.find(r=>r.runId===h.state.analysis.runId).kind,'incremental');
 });

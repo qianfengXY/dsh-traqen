@@ -62,6 +62,19 @@ def current_baseline(data, inputs, directory, cache, repo, executable):
     return plugin_index(json.loads(output.read_bytes())), source
 
 
+def _verified_source(**args):
+    try:
+        return load_bundle(**args)
+    except BundleValidationError as rejected:
+        # last-good can advance independently of ai-last-good. Either source
+        # may predate T127. Never retarget previous- or launch Java here.
+        from fingerprint_bundle import rederive_016
+        try:
+            return rederive_016(**args)
+        except (ValueError, OSError):
+            raise rejected from rejected.__cause__
+
+
 def project(data, inputs, original, index, snapshot, directory, cache, previous, *,
             trusted_repo=None, trusted_commit=None, trusted_previous_commit=None):
     from incremental.features import affected_features
@@ -80,7 +93,7 @@ def project(data, inputs, original, index, snapshot, directory, cache, previous,
         repo = Path(trusted_repo).resolve(strict=True)
         git_root, _ = repository_context(repo)
         common = dict(cache_root=cache, trusted_repo=repo, trusted_git_root=git_root)
-        new_fp, after = load_bundle(directory=directory, index_path=directory / 'index.json',
+        new_fp, after = _verified_source(directory=directory, index_path=directory / 'index.json',
                                     snapshot=snapshot, trusted_commit=trusted_commit, **common)
         current_index = plugin_index(read_owned_code_index(directory / 'index.json', cache))
         if current_index != index:
@@ -96,8 +109,7 @@ def project(data, inputs, original, index, snapshot, directory, cache, previous,
             try:
                 old_fp, before = load_bundle(directory=directory, prefix='previous-', **old_args)
             except BundleValidationError:
-                # Only an already valid old v4 is a fallback; never run a producer.
-                old_fp, before = load_bundle(directory=previous, **old_args)
+                old_fp, before = _verified_source(directory=previous, **old_args)
             old_index = plugin_index(read_owned_code_index(previous / 'index.json', cache))
             if old_index['source']['commit'] != trusted_previous_commit:
                 raise ValueError(BUNDLE_ERROR)

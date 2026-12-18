@@ -275,6 +275,40 @@ def make_manifest(identity, *, directory, cache_root, prefix=''):
         raise BundleValidationError('Fingerprint bundle rejected') from cause
 
 
+def rederive_016(*, directory, index_path, snapshot, cache_root, trusted_repo,
+                 trusted_git_root, trusted_commit, package_root=PACKAGE):
+    """Recompute, never authorize a stale bundle or write an accepted build.
+
+    T127 changed only model_source_facts path spelling. Pin BOTH implementations;
+    require the exact old receipt, then reproduce every fingerprint with current
+    rules and the pinned Git commit. All other upgrades require normal rebuild.
+    """
+    from incremental.engine import method_fingerprints
+    from scope_signatures import enrich_fingerprints, mapper_sql_signatures, referenced_config_signatures
+    raw = RawIndex(index_path, cache_root)
+    args = dict(index_path=index_path, snapshot=snapshot, cache_root=cache_root,
+                trusted_repo=trusted_repo, trusted_git_root=trusted_git_root,
+                trusted_commit=trusted_commit, package_root=package_root, raw_index=raw)
+    identity = compute_identity(**args)
+    if identity['scopeImplementation'] != 'f3f3ababc7ca808d4cc274a9f6b5d6f5a31bced93fb6afab7d7b606411eec099':
+        _reject()
+    manifest, output, facts = _artifacts(directory, cache_root, '')
+    saved = _json(_read(manifest, cache_root))
+    output_bytes, facts_bytes = _read(output, cache_root), _read(facts, cache_root)
+    expected = dict(identity, scopeImplementation='94b671fbb9ade5358d5d038cdc1a34f7cd33bd00ead86ab7f860646f9ca4e133',
+                    outputSha256=_digest(output_bytes), fileFactsSha256=_digest(facts_bytes))
+    if not isinstance(saved, dict) or type(saved.get('version')) is not int or saved != expected:
+        _reject()
+    prior, files = _payloads(output_bytes, facts_bytes)
+    index = raw.index
+    current = enrich_fingerprints(index, files, method_fingerprints(index, files),
+                                  mapper_sql_signatures(trusted_repo, trusted_commit),
+                                  referenced_config_signatures(trusted_repo, trusted_commit, index))
+    if current != prior or compute_identity(**args) != identity:
+        _reject()
+    return current, files
+
+
 def load_bundle(*, directory, index_path, snapshot, cache_root, trusted_repo,
                 trusted_git_root, trusted_commit, prefix='', package_root=PACKAGE, raw_index=None):
     """Validate v4 from scratch, then return (fingerprints, file_facts_mapping).

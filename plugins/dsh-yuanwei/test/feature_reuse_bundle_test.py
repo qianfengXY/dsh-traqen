@@ -89,6 +89,32 @@ class FeatureReuseBundleTest(unittest.TestCase):
     def real_loader(self, **kwargs):
         return bundle.load_bundle(**kwargs, package_root=self.package)
 
+    def test_t129_code_advanced_while_ai_receipt_predates_long_paths(self):
+        self.package = PACKAGE
+        self.seal(self.directory, self.directory, NEW)
+        self.seal(self.directory, self.directory, NEW, 'previous-')
+        self.seal(self.previous, self.previous, OLD)
+        path = self.previous / 'fingerprints-manifest.json'
+        receipt = json.loads(path.read_bytes())
+        receipt['scopeImplementation'] = '94b671fbb9ade5358d5d038cdc1a34f7cd33bd00ead86ab7f860646f9ca4e133'
+        path.write_text(json.dumps(receipt))
+        before = path.read_bytes()
+        with patch('scope_signatures.mapper_sql_signatures', return_value={}), \
+             patch('scope_signatures.referenced_config_signatures', return_value={}), \
+             patch('scope_signatures.enrich_fingerprints', return_value={'method': 'c' * 64}) as derive:
+            projected, status, impact = self.project(**self.kwargs)
+            self.assertEqual(status['features'][0]['status'], 'verified')
+            self.assertEqual(path.read_bytes(), before)
+            derive.assert_called_once()
+            derive.return_value = {'method': 'd' * 64}
+            with self.assertRaisesRegex(ValueError, reuse.BUNDLE_ERROR):
+                self.project(**self.kwargs)
+            derive.reset_mock()
+            path.write_text(json.dumps(dict(receipt, snapshotSha256='0' * 64)))
+            with self.assertRaisesRegex(ValueError, reuse.BUNDLE_ERROR):
+                self.project(**self.kwargs)
+            derive.assert_not_called()
+
     def test_mock_loader_binds_old_raw_and_snapshot_not_current_or_projection(self):
         original = copy.deepcopy(self.data)
         with patch.object(reuse, 'load_bundle', return_value=({'method': 'c' * 64}, {})) as load:

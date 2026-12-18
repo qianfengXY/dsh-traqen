@@ -65,7 +65,7 @@ async function action(ctx, engine, intents, parts, request, read, models, ai) {
       } catch { unavailable = true; }
     }
     if (unavailable) {
-      const reason = '已有功能树未通过核对，暂不可用。请刷新重试；若仍失败，请重新生成功能树。';
+      const reason = TREE_FAILURE;
       result.hasFeatureTree = false;
       result.featureTreeUnavailable = true;
       if (ai) result.ai = { state: 'failed', reason };
@@ -108,7 +108,7 @@ async function action(ctx, engine, intents, parts, request, read, models, ai) {
     return json(200, await engine.preview(state, () => {
       if (!models) throw new SafeError('模型目录暂不可用');
       return models.effective();
-    }, new URL(request.url,'http://localhost').searchParams.get('retry')==='1'?'retry':new URL(request.url, 'http://localhost').searchParams.get('update') === '1' ? 'update' : new URL(request.url, 'http://localhost').searchParams.get('regenerate') === '1', new URL(request.url, 'http://localhost').searchParams.get('generate') !== '0', new URL(request.url, 'http://localhost').searchParams.get('full') === '1'));
+    }, new URL(request.url,'http://localhost').searchParams.get('retry')==='1'?'retry':new URL(request.url, 'http://localhost').searchParams.get('update') === '1' ? 'update' : new URL(request.url, 'http://localhost').searchParams.get('regenerate') === '1', new URL(request.url, 'http://localhost').searchParams.get('generate') !== '0', new URL(request.url, 'http://localhost').searchParams.get('full') === '1', new URL(request.url, 'http://localhost').searchParams.get('incremental') === '1'));
   }
   if (parts.file === 'analyze' && method === 'POST') {
     const body = await read();
@@ -234,3 +234,5 @@ export function apply(ctx) {
     return async () => { disposed = true; ai.dispose(); engine.dispose(); stopCommand(); stopRoute(); await stopFetch(); };
   });
 }
+
+import { TREE_FAILURE } from './analysis-engine.js';

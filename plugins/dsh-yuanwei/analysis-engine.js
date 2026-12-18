@@ -222,7 +222,7 @@ export class WorkspaceEngine {
     // A failed update already published code. A failed recheck is not a
     // successful no-op; keep the failed run and allow another fresh preview.
     if (unavailable && !regenerate && generateFeatures !== false && state.analysis?.state === 'failed' && state.analysis.codePublished && state.analyzedCommit === state.desiredCommit)
-      throw new SafeError('待更新功能核对失败；请重试增量分析。未调用模型。');
+      throw new SafeError(TREE_FAILURE);
     // Never turn an unavailable baseline into an implicit paid generation.
     if(unavailable && !regenerate) generateFeatures=false;
     const scope=unavailable?{}:scopedAnalysis(state);
@@ -268,11 +268,13 @@ export class WorkspaceEngine {
       return { codeReused: false, ...(reason ? { codeReuseMiss: `budget-${reason}` } : {}) };
     }
   }
-  async preview(state, selection, regenerate = false, generateFeatures = true, forceFull = false) {
+  async preview(state, selection, regenerate = false, generateFeatures = true, forceFull = false, incrementalIntent = false) {
     if (typeof forceFull !== 'boolean' || forceFull && regenerate === 'retry') throw new SafeError('全量分析不能与失败组重试组合');
     if (!this.live(state) || !state.root) throw new SafeError('请先选择 Java 工程文件夹');
     await this.reconcile(state, { auto: false });
     const plan = { ...await this.featurePlan(state, regenerate, generateFeatures, {refresh:true}), ...await this.codePlan(state, forceFull), forceFull }, commit = state.desiredCommit;
+    if (plan.treeUnavailable && !regenerate && !forceFull) throw new SafeError(TREE_FAILURE);
+    if (incrementalIntent && (regenerate || forceFull || !state.analyzedCommit)) throw new SafeError('增量分析需要已有代码图');
     if (plan.retryFailed && !plan.codeReused) throw new SafeError('代码图分析器身份已变化或无法确认；请先完成全量重新分析，再重试失败组');
     const chosen = plan.willCallModel ? await (typeof selection === 'function' ? selection() : selection) : null;
     if (plan.willCallModel && !chosen) throw new SafeError('模型目录暂不可用');
@@ -286,7 +288,7 @@ export class WorkspaceEngine {
     const ownPending=current?(generationPlan?.ownPending??counts.ownPending??(scope.featurePendingCount===0?0:null)):null;
     const descendantPending=current?(counts.descendantPending??(scope.featurePendingCount===0?0:null)):null;
     const incrementalPlan=state.analyzedCommit?{changedJavaFiles,pendingFeatures:ownPending,ownPendingFeatures:ownPending,descendantPendingFeatures:descendantPending,newEntries:current?(generationPlan?.newEntries??scope.newEntryCount??0):null,parentReviews:generationPlan?.parentReviews??null,estimatedCalls:!plan.willCallModel?0:generationPlan?.estimatedCalls??(ownPending===0&&plan.hasFeatureTree&&!(scope.newEntryCount>0)&&!scope.sourceChanged?0:null)}:null;
-    const confirmation = { root: state.root, commit, ...(forceFull ? { forceFull: true } : {}), codeReused: plan.codeReused, ...(plan.codeReused ? { codeReuseBaseline: plan.codeReuseBaseline } : {}), featureMode: plan.featureMode,...(plan.retryFailed?{retryFailed:true,retryOfRunId:plan.retryOfRunId}:{}), ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), ...(plan.existingTree&&state.pendingProjection?{projectionKey:state.pendingProjection.key}:{}), ...(plan.existingTree ? { existingTree: plan.existingTree } : {}), ...(plan.codeBaseline ? { codeBaseline: plan.codeBaseline } : {}),
+    const confirmation = { root: state.root, commit, ...(incrementalIntent ? {incrementalIntent:true} : {}), ...(forceFull ? { forceFull: true } : {}), codeReused: plan.codeReused, ...(plan.codeReused ? { codeReuseBaseline: plan.codeReuseBaseline } : {}), featureMode: plan.featureMode,...(plan.retryFailed?{retryFailed:true,retryOfRunId:plan.retryOfRunId}:{}), ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), ...(plan.existingTree&&state.pendingProjection?{projectionKey:state.pendingProjection.key}:{}), ...(plan.existingTree ? { existingTree: plan.existingTree } : {}), ...(plan.codeBaseline ? { codeBaseline: plan.codeBaseline } : {}),
       ...(plan.experimentalEngine ? { experimentalEngine: true } : {}), ...(plan.autoFeatureUpdate ? { autoFeatureUpdate: true } : {}),
       ...(chosen ? { provider: chosen.provider, model: chosen.model, ...(chosen.reasoningEffort ? { reasoning: chosen.reasoningEffort } : {}) } : {}) };
     return {codeReused:plan.codeReused,...(plan.codeReuseMiss?{codeReuseMiss:plan.codeReuseMiss}:{}),forceFull,reuseNote:plan.codeReused?(plan.willCallModel?'代码图已是最新，本次只生成功能树':'代码图已是最新，本次仅核对已有功能树，不调用模型'):null,incrementalPlan,knownScale:state.analysis?.progress?.scale??null,...(plan.retryFailed?{retryFailed:true}:{}), root: state.root, commit, shortCommit: commit.slice(0, 8), modelName: chosen?.model ?? null, willCallModel: plan.willCallModel && generationPlan?.diagnostic !== 'NO_ENTRYPOINTS', hasFeatureTree: plan.hasFeatureTree, ...(typeof plan.generateFeatures === 'boolean' ? { generateFeatures: plan.generateFeatures } : {}), featureMode: plan.featureMode, incrementalAnalysis: plan.incrementalAnalysis, autoFeatureUpdate: plan.autoFeatureUpdate, computationPath: plan.codeReused ? 'reused-verified-code' : plan.experimentalEngine ? 'experimental-shadow' : 'full', generationPlan, confirmation };
@@ -298,7 +300,7 @@ export class WorkspaceEngine {
       const regenerate = confirmation?.retryFailed?'retry':confirmation?.featureMode === 'update' ? 'update' : confirmation?.featureMode === 'regenerate';
       const generateFeatures = typeof confirmation?.generateFeatures === 'boolean' ? confirmation.generateFeatures : true;
       const forceFull = confirmation?.forceFull ?? false;
-      const preview = await this.preview(state, selection, regenerate, generateFeatures, forceFull), expected = preview.confirmation;
+      const preview = await this.preview(state, selection, regenerate, generateFeatures, forceFull, confirmation?.incrementalIntent === true), expected = preview.confirmation;
       // Legacy confirmations remain accepted only for a new tree with no baseline.
       const legacy = confirmation && !Object.hasOwn(confirmation, 'featureMode') && preview.featureMode === 'generate' && !expected.existingTree;
       if (legacy) { delete expected.featureMode; delete expected.generateFeatures; }
@@ -319,7 +321,7 @@ export class WorkspaceEngine {
       if (!this.live(state) || state.running || state.root !== admission.root || state.cache !== admission.cache || state.revision !== admission.revision || state.desiredCommit !== expected.commit || admittedHead !== expected.commit) throw new SafeError('提交、工程绑定或分析状态已变化；请重新确认开始分析');
       const admittedPreferences = this.getPreferences(state);
       if (!!admittedPreferences.experimentalEngine !== !!expected.experimentalEngine) throw new SafeError('增量设置已变化；请重新确认开始分析');
-      this.start(state, { selection: chosen, plan: fresh, manual: true }); return this.status(state);
+      this.start(state, { selection: chosen, plan: {...fresh, incrementalIntent:expected.incrementalIntent}, manual: true }); return this.status(state);
     });
   }
   start(state, { selection, plan, manual = false } = {}) {
@@ -333,7 +335,7 @@ export class WorkspaceEngine {
     try { expectedAI = readFileSync(path.join(state.cache, 'ai-last-good.json')); } catch (error) { if (error.code !== 'ENOENT') throw error; expectedAI = null; }
     if (plan?.codeReused && (!expectedPointer || createHash('sha256').update(expectedPointer).digest('hex') !== plan.codeReuseBaseline)) throw new SafeError('代码图缓存已变化；请重新确认开始分析');
     const controller = new AbortController(), runId = randomUUID(), revision = state.revision, commit = state.desiredCommit, startedAt = this.now();
-    state.runContext={before:runCounts(this.status(state)),topologyBefore:captureTopology(state.cache,state.buildId),fromCommit:state.analyzedCommit,commit,kind:plan?.retryFailed?'retry-failed':!state.analyzedCommit?'full':['generate','regenerate'].includes(plan?.featureMode)?'feature-generation':state.analyzedCommit!==commit||plan?.autoFeatureUpdate||plan?.featureMode==='update'?'incremental':'reanalyze'};
+    state.runContext={before:runCounts(this.status(state)),topologyBefore:captureTopology(state.cache,state.buildId),fromCommit:state.analyzedCommit,commit,kind:plan?.retryFailed?'retry-failed':!state.analyzedCommit?'full':['generate','regenerate'].includes(plan?.featureMode)?'feature-generation':plan?.incrementalIntent||state.analyzedCommit!==commit||plan?.autoFeatureUpdate||plan?.featureMode==='update'?'incremental':'reanalyze'};
     const activeLeases = new Map();
     const holdBuild = async ({buildId,directory=path.join(state.cache,buildId)}) => {
       if (activeLeases.has(buildId)) return;
@@ -418,7 +420,7 @@ export class WorkspaceEngine {
     };
     state.task = (async () => {
       try {
-        plan ??= await this.featurePlan(state); guard(); state.analysis.hasFeatureTree = plan.hasFeatureTree === true; state.analysis.autoFeatureUpdate = plan.autoFeatureUpdate === true; state.analysis.progress.model.requested = !!selection || plan.autoFeatureUpdate === true;
+        plan ??= await this.featurePlan(state); guard(); if (plan.treeUnavailable && !plan.forceFull && plan.featureMode === 'reuse') throw new SafeError(TREE_FAILURE); state.analysis.hasFeatureTree = plan.hasFeatureTree === true; state.analysis.autoFeatureUpdate = plan.autoFeatureUpdate === true; state.analysis.progress.model.requested = !!selection || plan.autoFeatureUpdate === true;
         const identity = plan.analyzerIdentity ?? await this.analyzerIdentity(); guard();
         if (plan.retryFailed && !plan.codeReused) throw new SafeError('失败组重试需要当前分析器身份匹配的代码图');
         // One heavy deterministic analysis per machine (JVM + whole-graph verification).
@@ -571,3 +573,5 @@ export class WorkspaceEngine {
   }
   dispose() { this.disposed = true; clearInterval(this.timer); for (const state of this.states.values()) this.close(state); }
 }
+
+export const TREE_FAILURE = 'TREE_VERIFY_FAILED [analysis-engine.featurePlan] 待更新功能核对失败：无法验证旧树或投影与提交的绑定。请在设置中选择重新生成功能树，确认预计模型调用次数后再开始。';
