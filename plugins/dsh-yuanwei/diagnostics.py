@@ -103,5 +103,10 @@ def diagnostic_marker(error, phase, *, location=False):
     safe_phase = phase if type(phase) is str and phase in PHASES else 'INTERNAL'
     value = {'version': 1, 'phase': safe_phase, 'code': _code(error)}
     if location or isinstance(error, CodeIndexIdentityError):
-        value.update(_frame(error))
+        # Preserve the outer classification; only export whitelisted frame fields.
+        for _ in range(4):
+            value.update(_frame(error))
+            error = BaseException.__cause__.__get__(error)
+            if error is None:
+                break
     return MARKER_PREFIX + json.dumps(value, ensure_ascii=True, separators=(',', ':'))

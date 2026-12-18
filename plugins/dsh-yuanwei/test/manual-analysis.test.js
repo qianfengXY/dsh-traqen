@@ -544,3 +544,23 @@ for (const featureMode of ['generate', 'regenerate', 'update']) test(`zero entri
   assert.equal(estimate.estimatedCalls,0);
   assert.equal(estimate.diagnostic,'NO_ENTRYPOINTS');
 });
+
+test('T125 failed feature preparation retries pending work on current code as incremental',async t=>{
+ const h=await fixture(t);await h.seed(true);const calls=await t70Pending(h);await h.commit();
+ const update=h.engine.ai.updatePending;
+ h.engine.ai.updatePending=async()=>{throw Error('prepare failed');};
+ const start=await h.engine.preview(h.state,selection);
+ await h.engine.analyze(h.state,selection,start.confirmation);await h.settle();
+ assert.equal(h.state.analysis.state,'failed');assert.equal(h.state.analysis.codePublished,true);
+ assert.equal(h.engine.getRuns(h.state).runs[0].outcome,'failed');
+ h.engine.ai.refreshProjection=async()=>{throw Error('projection failed');};
+ await assert.rejects(h.engine.preview(h.state,selection),/待更新功能核对失败/);
+ h.engine.ai.refreshProjection=async state=>{state.pendingProjection={sourceBuildId:state.buildId,commit:state.analyzedCommit,summary:{total:18,verified:15,pending:3,ownPending:1,descendantPending:2}};};
+ h.engine.ai.estimatePlan=async()=>({estimatedCalls:1});h.engine.ai.updatePending=update;
+ const p=await h.engine.preview(h.state,selection);
+ assert.equal(p.hasFeatureTree,true);assert.equal(p.willCallModel,true);assert.equal(p.incrementalPlan.estimatedCalls,1);
+ assert.equal(h.engine.status(h.state).analysis.featureSummary.verified,15);
+ await h.engine.analyze(h.state,selection,p.confirmation);await h.settle();
+ assert.equal(calls(),1);assert.equal(h.state.analysis.state,'ready');
+ assert.equal(h.engine.getRuns(h.state).runs.find(r=>r.runId===h.state.analysis.runId).kind,'incremental');
+});

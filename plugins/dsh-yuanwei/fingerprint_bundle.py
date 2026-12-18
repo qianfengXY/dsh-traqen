@@ -213,8 +213,8 @@ def compute_identity(*, index_path, snapshot, cache_root, trusted_repo,
         return _identity(index_path=index_path, snapshot=snapshot, cache_root=cache_root,
                          trusted_repo=trusted_repo, trusted_git_root=trusted_git_root,
                          trusted_commit=trusted_commit, package_root=package_root, raw_index=raw_index)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        raise BundleValidationError('Fingerprint bundle rejected') from None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as cause:
+        raise BundleValidationError('Fingerprint bundle rejected') from cause
 
 
 def _check_identity(identity):
@@ -269,8 +269,8 @@ def make_manifest(identity, *, directory, cache_root, prefix=''):
         _payloads(output_bytes, facts_bytes)
         return {**identity, 'outputSha256': _digest(output_bytes),
                 'fileFactsSha256': _digest(facts_bytes)}
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        raise BundleValidationError('Fingerprint bundle rejected') from None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as cause:
+        raise BundleValidationError('Fingerprint bundle rejected') from cause
 
 
 def load_bundle(*, directory, index_path, snapshot, cache_root, trusted_repo,
@@ -295,5 +295,5 @@ def load_bundle(*, directory, index_path, snapshot, cache_root, trusted_repo,
         if saved != expected:
             _reject()
         return _payloads(output_bytes, facts_bytes)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        raise BundleValidationError('Fingerprint bundle rejected') from None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as cause:
+        raise BundleValidationError('Fingerprint bundle rejected') from cause

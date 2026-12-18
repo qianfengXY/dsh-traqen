@@ -38,3 +38,10 @@ test('T78 success has no placeholder reason or retry; failed result alone owns r
 test('T78 Escape ignores input, select, contenteditable and composition',()=>{
  assert.equal(view.canClose({key:'Escape',target:{closest:()=>null}}),true);for(const key of ['input','textarea','select','contenteditable','textbox'])assert.equal(view.canClose({key:'Escape',target:{closest:()=>({kind:key})}}),false);assert.equal(view.canClose({key:'Enter'}),false);assert.equal(view.canClose({key:'Escape',isComposing:true}),false);
 });
+
+test('T125 failed live analysis supersedes stale success in overview',()=>{
+ const status={analysis:{state:'failed',startedAt:2,featureSummary:{verified:15,total:18}}};
+ const overview=inTab(view.render(h,{status,runs:[{startedAt:1,outcome:'success'}]}),'overview');
+ assert.match(text(overview),/15 \/ 18/);assert.ok(nodes(overview).some(n=>n.props['data-state']==='failed'));
+ assert.ok(!nodes(overview).some(n=>n.props['data-state']==='success'));
+});

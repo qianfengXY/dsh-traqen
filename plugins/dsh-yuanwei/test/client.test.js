@@ -432,7 +432,7 @@ test('locale translator identity changes preserve draft/picker and never restart
   for (let i = 0; i < 20; i++) { h.setLocale(i % 2 ? 'en' : 'zh'); await h.render(); }
   assert.equal(pending.options.signal.aborted, false); assert.equal(statusCalls().length, 2);
   await h.fail('status.json');
-  assert.match(h.alert(), /Cannot reach 按图寻源/, 'an existing poll reads the latest translator via ref');
+  assert.match(h.alert(), /Could not refresh 按图寻源 status/, 'an existing poll reads the latest translator via ref');
   assert.equal(h.find('input').props.value, '/fixture/keep-this-draft'); assert.ok(h.find('factorySlot'));
 });
 
@@ -447,7 +447,7 @@ test('locale changes neither reload good HTML nor abort an existing graph transf
   for (let i = 0; i < 20; i++) { h.setLocale(i % 2 ? 'en' : 'zh'); await h.render(); }
   assert.equal(graphCalls().length, 2); assert.equal(pending.options.signal.aborted, false);
   await h.reply('view.html', 'Synthetic graph fixture failure', 503);
-  assert.match(h.alert(), /Cannot reach 按图寻源/);
+  assert.match(h.alert(), /Could not load 按图寻源 graph/);
   assert.equal(h.find('iframe').props.srcDoc, delivered('<title>locale-stable graph</title>'));
 });
 
@@ -464,7 +464,7 @@ test('a successful status poll cannot erase a bind error; editing the path can d
 test('a stalled status request aborts after 15 seconds and the next poll can recover', async t => {
   const h = await using(t); await h.mount(); const first = h.calls[0];
   await h.advance(14999); assert.equal(first.options.signal.aborted, false); assert.equal(h.alert(), '');
-  await h.advance(1); assert.equal(first.options.signal.aborted, true); assert.match(h.alert(), /无法连接按图寻源/);
+  await h.advance(1); assert.equal(first.options.signal.aborted, true); assert.match(h.alert(), /按图寻源状态读取失败/);
   await h.advance(3999); assert.equal(h.calls.filter(call => isResource(call, 'status.json')).length, 1);
   await h.advance(1); await h.reply('status.json', unbound('workspace-a'));
   assert.equal(h.alert(), ''); assert.equal(h.clock.count(false), 2); // Body + plugin intent wake timers
@@ -627,7 +627,7 @@ test('graph requests pin the build version and version-only changes reload; 409 
   const next = h.calls.find(call => call.pending && isResource(call, 'view.html'));
   assert.equal(new URL(next.url, 'https://fixture.invalid').searchParams.get('version'), two.graphVersion);
   await h.reply(`view.html?version=${encodeURIComponent(two.graphVersion)}`, 'Synthetic superseded version', 409);
-  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>build one</title>')); assert.match(h.alert(), /无法连接按图寻源/);
+  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>build one</title>')); assert.match(h.alert(), /按图寻源图谱读取失败/);
   await h.advance(2000); await h.reply('status.json', { ...two });
   await h.reply(`view.html?version=${encodeURIComponent(two.graphVersion)}`, '<title>build two</title>');
   assert.equal(h.find('iframe').props.srcDoc, delivered('<title>build two</title>')); assert.equal(h.alert(), '');
@@ -654,18 +654,18 @@ test('graph metadata reloads HTML text and a late aborted older body cannot repl
 test('a first HTML failure retries at the same commit; failed updates retain the last HTML and its error', async t => {
   const h = await using(t), one = graph('workspace-a'), two = graph('workspace-a', 2);
   await h.mount(); await h.reply('status.json', one); await h.reply('view.html', 'Synthetic HTTP fixture error', 503);
-  assert.equal(h.find('iframe'), undefined); assert.match(h.alert(), /无法连接按图寻源/);
+  assert.equal(h.find('iframe'), undefined); assert.match(h.alert(), /按图寻源图谱读取失败/);
   await h.advance(2000); await h.reply('status.json', { ...one });
-  assert.match(h.alert(), /无法连接按图寻源/); // Successful status is not successful graph delivery.
+  assert.match(h.alert(), /按图寻源图谱读取失败/); // Successful status is not successful graph delivery.
   await h.reply('view.html', '<title>first good</title>'); assert.equal(h.alert(), '');
   await h.advance(2000); await h.reply('status.json', two); await h.reply('view.html', 'Synthetic update failure', 503);
-  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>first good</title>')); assert.match(h.alert(), /无法连接按图寻源/);
+  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>first good</title>')); assert.match(h.alert(), /按图寻源图谱读取失败/);
   await h.advance(2000); await h.reply('status.json', { ...two });
-  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>first good</title>')); assert.match(h.alert(), /无法连接按图寻源/);
+  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>first good</title>')); assert.match(h.alert(), /按图寻源图谱读取失败/);
   await h.reply('view.html', '<title>second good</title>');
   assert.equal(h.find('iframe').props.srcDoc, delivered('<title>second good</title>')); assert.equal(h.alert(), '');
   await h.advance(2000); await h.reply('status.json', graph('workspace-a', 3)); await h.reply('view.html', '  ');
-  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>second good</title>')); assert.match(h.alert(), /无法连接按图寻源/);
+  assert.equal(h.find('iframe').props.srcDoc, delivered('<title>second good</title>')); assert.match(h.alert(), /按图寻源图谱读取失败/);
 });
 
 test('workspace changes clear srcDoc and abort old graph bodies without leaking late HTML into the new workspace', async t => {
@@ -691,7 +691,7 @@ test('graph transfer has a separate 60 second deadline and same-commit status po
   const old = h.calls.find(call => call.pending && isResource(call, 'view.html'));
   h.autoReply = call => { if (isResource(call, 'status.json')) call.reply({ ...current }); };
   await h.advance(59999); assert.equal(old.options.signal.aborted, false); assert.equal(h.alert(), '');
-  await h.advance(1); assert.equal(old.options.signal.aborted, true); assert.match(h.alert(), /无法连接按图寻源/);
+  await h.advance(1); assert.equal(old.options.signal.aborted, true); assert.match(h.alert(), /按图寻源图谱读取失败/);
   await h.advance(2000); await h.reply('view.html', '<title>recovered same commit</title>');
   assert.equal(h.find('iframe').props.srcDoc, delivered('<title>recovered same commit</title>'));
   assert.equal(h.alert(), ''); assert.equal(h.clock.count(false), 2); // Body + plugin intent wake timers

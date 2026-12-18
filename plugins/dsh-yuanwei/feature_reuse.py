@@ -101,8 +101,8 @@ def project(data, inputs, original, index, snapshot, directory, cache, previous,
             old_index = plugin_index(read_owned_code_index(previous / 'index.json', cache))
             if old_index['source']['commit'] != trusted_previous_commit:
                 raise ValueError(BUNDLE_ERROR)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError):
-        raise ValueError(BUNDLE_ERROR) from None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, subprocess.SubprocessError) as cause:
+        raise ValueError(BUNDLE_ERROR) from cause
     # Diagnostic normalization must not mutate the validated bundle's mapping.
     new_fp = deepcopy(new_fp)
     # Diagnostic-message punctuation is not a functional prose change. Do not

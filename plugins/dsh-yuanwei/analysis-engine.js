@@ -219,6 +219,10 @@ export class WorkspaceEngine {
       if (unavailable) accepted=null;
     }
     if (accepted) existingTree=`${accepted.buildId}:${accepted.digest}`;
+    // A failed update already published code. A failed recheck is not a
+    // successful no-op; keep the failed run and allow another fresh preview.
+    if (unavailable && !regenerate && generateFeatures !== false && state.analysis?.state === 'failed' && state.analysis.codePublished && state.analyzedCommit === state.desiredCommit)
+      throw new SafeError('待更新功能核对失败；请重试增量分析。未调用模型。');
     // Never turn an unavailable baseline into an implicit paid generation.
     if(unavailable && !regenerate) generateFeatures=false;
     const scope=unavailable?{}:scopedAnalysis(state);
@@ -329,7 +333,7 @@ export class WorkspaceEngine {
     try { expectedAI = readFileSync(path.join(state.cache, 'ai-last-good.json')); } catch (error) { if (error.code !== 'ENOENT') throw error; expectedAI = null; }
     if (plan?.codeReused && (!expectedPointer || createHash('sha256').update(expectedPointer).digest('hex') !== plan.codeReuseBaseline)) throw new SafeError('代码图缓存已变化；请重新确认开始分析');
     const controller = new AbortController(), runId = randomUUID(), revision = state.revision, commit = state.desiredCommit, startedAt = this.now();
-    state.runContext={before:runCounts(this.status(state)),topologyBefore:captureTopology(state.cache,state.buildId),fromCommit:state.analyzedCommit,commit,kind:plan?.retryFailed?'retry-failed':!state.analyzedCommit?'full':['generate','regenerate'].includes(plan?.featureMode)?'feature-generation':state.analyzedCommit!==commit||plan?.featureMode==='update'?'incremental':'reanalyze'};
+    state.runContext={before:runCounts(this.status(state)),topologyBefore:captureTopology(state.cache,state.buildId),fromCommit:state.analyzedCommit,commit,kind:plan?.retryFailed?'retry-failed':!state.analyzedCommit?'full':['generate','regenerate'].includes(plan?.featureMode)?'feature-generation':state.analyzedCommit!==commit||plan?.autoFeatureUpdate||plan?.featureMode==='update'?'incremental':'reanalyze'};
     const activeLeases = new Map();
     const holdBuild = async ({buildId,directory=path.join(state.cache,buildId)}) => {
       if (activeLeases.has(buildId)) return;

@@ -109,6 +109,29 @@ class FeatureReuseBundleTest(unittest.TestCase):
         self.assertEqual(status['features'][0]['status'], 'verified')
         self.assertFalse(impact['sourceChanged'])
 
+    def test_new_snapshot_missing_reports_owned_inner_frame_only(self):
+        import diagnostics
+        self.seal(self.directory, self.directory, NEW)
+        self.seal(self.previous, self.previous, OLD)
+        # Windows can enumerate a name but fail the subsequent long-path lstat.
+        target = self.directory / 'snapshot' / FILE
+        original = Path.lstat
+        def inaccessible(path, *args, **kwargs):
+            if path == target:
+                raise FileNotFoundError(str(target))
+            return original(path, *args, **kwargs)
+        fault = patch.object(Path, 'lstat', inaccessible)
+        fault.start()
+        self.addCleanup(fault.stop)
+        with patch.object(reuse, 'load_bundle', side_effect=self.real_loader), self.assertRaises(ValueError) as caught:
+            self.project(**self.kwargs)
+        marker = diagnostics.diagnostic_marker(caught.exception, 'AI_PREPARE', location=True)
+        value = json.loads(marker[len(diagnostics.MARKER_PREFIX):])
+        self.assertEqual((value['kind'], value['module'], value['code']),
+                         ('FileNotFoundError', 'fingerprint_bundle', 'INPUT_INVALID'))
+        self.assertGreater(value['line'], 0)
+        self.assertNotIn(str(self.directory), marker)
+
     def test_real_v4_and_previous_unprefixed_fallback(self):
         self.seal(self.directory, self.directory, NEW)
         self.seal(self.previous, self.previous, OLD)

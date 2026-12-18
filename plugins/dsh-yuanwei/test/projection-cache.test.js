@@ -13,7 +13,7 @@ test('failed staging and runner attempts leave evidence and retry into unique bu
  for(const phase of ['stage','runner'])await assert.rejects(projectionCache({...f,create:async({build})=>{attempts.push(build);await fs.mkdir(build,{mode:0o700});await fs.writeFile(path.join(build,phase+'.json'),'{}');if(phase==='stage'){const controller=new AbortController();controller.abort();controller.signal.throwIfAborted();}throw Error('simulated '+phase);}}));
  assert.equal(new Set(attempts).size,2);for(const build of attempts)assert.equal((await fs.stat(build)).isDirectory(),true);
  await assert.rejects(fs.stat(path.join(f.cache,key+'-complete.json')),{code:'ENOENT'});
- const record=await projectionCache({...f,create:complete});assert.ok(!attempts.includes(record.build));
+ const record=await projectionCache({...f,create:complete});assert.ok(!attempts.includes(record.build));assert.equal(record.buildId.length,42);assert.equal(record.key,key);
  const cached=await projectionCache({...f,readOnly:true,create:()=>assert.fail('must not build')});assert.equal(cached.buildId,record.buildId);
  assert.equal((await fs.readdir(f.cache)).filter(n=>n.startsWith('build-')).length,3);
 });
