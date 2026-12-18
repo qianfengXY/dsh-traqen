@@ -117,7 +117,8 @@ class FeatureReuseBundleTest(unittest.TestCase):
         target = self.directory / 'snapshot' / FILE
         original = Path.lstat
         def inaccessible(path, *args, **kwargs):
-            if path == target:
+            from runtime.viewer.winpaths import io_path
+            if path == io_path(target):
                 raise FileNotFoundError(str(target))
             return original(path, *args, **kwargs)
         fault = patch.object(Path, 'lstat', inaccessible)
