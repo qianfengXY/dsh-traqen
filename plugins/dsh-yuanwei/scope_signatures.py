@@ -236,6 +236,8 @@ def model_source_facts(index, snapshot, facts):
                 if source in fact:
                     item[target] = fact[source][:200]
             types[owner] = item
+    from runtime.viewer.winpaths import io_path
+    snapshot = io_path(snapshot)
     files, windows, total = {}, {}, 0
     for node in index.get('nodes', []):
         if node.get('sourceSet') == 'test' or node.get('kind') not in ('symbol', 'entrypoint'): continue

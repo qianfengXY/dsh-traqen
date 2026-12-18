@@ -25,6 +25,7 @@ import stat
 from code_index import _same_open, _stamp
 from owned_inputs import RawIndex, hash_owned
 from snapshot import repository_prefix
+from runtime.viewer.winpaths import io_path
 
 PACKAGE = Path(__file__).resolve().parent
 VERSION = 4
@@ -90,12 +91,12 @@ def _owned(value, boundary, *, directory=False):
     parts = relative.parts
     for position, part in enumerate(parts):
         current = current / part
-        info = current.lstat()
+        info = io_path(current).lstat()
         if _linked(info) or (hasattr(os, 'getuid') and info.st_uid != os.getuid()):
             _reject()
         if position < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
             _reject()
-    info = current.lstat()
+    info = io_path(current).lstat()
     if directory:
         if not stat.S_ISDIR(info.st_mode):
             _reject()
@@ -145,7 +146,8 @@ def _snapshot(snapshot, cache_root, source):
     rows = []
     def failed(_error):
         _reject()
-    for base, dirs, files in os.walk(root, followlinks=False, onerror=failed):
+    for base, dirs, files in os.walk(io_path(root), followlinks=False, onerror=failed):
+        base = root / Path(base).relative_to(io_path(root))
         for name in dirs:
             _owned(Path(base) / name, cache_root, directory=True)
         for name in files:

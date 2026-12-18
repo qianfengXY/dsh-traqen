@@ -72,6 +72,12 @@ def safe_name(name):
 def source_path(root, name):
     """Reject traversal, absolute paths and every symlink component before reads."""
     safe_name(name)
+    if os.name == 'nt' and root.is_absolute():
+        if __package__:
+            from .winpaths import io_path
+        else:
+            from winpaths import io_path
+        root = io_path(root)
     path = root
     for component in PurePosixPath(name).parts:
         path = path / component

@@ -68,6 +68,8 @@ def plan(inputs, snapshot, directory, cache, *, force=False, verified_fingerprin
                 if e['to'] not in found:
                     found.add(e['to']); todo.append(e['to'])
         return found
+    from runtime.viewer.winpaths import io_path
+    snapshot = io_path(snapshot)
     def file_text(name):
         if not isinstance(name, str) or not name.endswith('.java') or '/src/main/java/' not in '/' + name:
             return []

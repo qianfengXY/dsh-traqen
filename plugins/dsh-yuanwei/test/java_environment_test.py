@@ -19,7 +19,7 @@ class JavaEnvironmentTest(unittest.TestCase):
         tree = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'java_run']
         self.assertEqual(len(functions), 1)
-        namespace = {'Path': Path, 'RUNTIME': PACKAGE / 'runtime', 'JAVA': re.compile(r'.*\.java'),
+        namespace = {'Path': Path, 'io_path': lambda path: path, 'RUNTIME': PACKAGE / 'runtime', 'JAVA': re.compile(r'.*\.java'),
                      'os': types.SimpleNamespace(environ=environment, path=os.path), 'stat': stat, 're': re,
                      'run_owned_java': runner, 'save_receipt': save if save is not None else mock.Mock()}
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), 'exec'), namespace)

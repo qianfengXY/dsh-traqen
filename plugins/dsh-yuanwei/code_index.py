@@ -114,6 +114,9 @@ def _owned(path, cache):
     chain = [(raw, _directory_stamp(boundary_info), True),
              (boundary, _directory_stamp(boundary_info), True)]
     current = boundary
+    if os.name == 'nt' and len(str(boundary / relative).encode('utf-16-le')) >= 496:
+        from runtime.viewer.winpaths import io_path
+        current = io_path(boundary)
     for position, part in enumerate(relative.parts):
         current = current / part
         info = current.lstat()

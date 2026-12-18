@@ -16,7 +16,7 @@ class TreeBudgetError(ValueError):
     pass
 
 
-def verify_directory_tree(request, attributes, verify_file):
+def verify_directory_tree(request, attributes, verify_file, scan_path=str):
     """Read-only native attribute/ACL inventory; never open file contents."""
     root, directory = request.get('path'), request.get('directory')
     for value in (root, directory):
@@ -43,15 +43,16 @@ def verify_directory_tree(request, attributes, verify_file):
     while pending:
         current = pending.pop()
         check(current, True)
-        with os.scandir(current) as entries:
+        with os.scandir(scan_path(current)) as entries:
             for entry in entries:
                 count += 1
                 if count > MAX_TREE_ENTRIES:
                     raise TreeBudgetError('Directory entry budget exceeded')
-                if check(entry.path):
-                    pending.append(entry.path)
+                child = os.path.join(current, entry.name)
+                if check(child):
+                    pending.append(child)
                 else:
-                    verify_file(entry.path)
+                    verify_file(child)
 
 
 class InstallReparseError(ValueError):
@@ -197,7 +198,7 @@ def apply_request(request):
             kernel.LocalFree(descriptor)
 
     if request.get('action') == 'verify-directory-tree':
-        verify_directory_tree(request, lambda target: kernel.GetFileAttributesW(extended(target)), verify_acl)
+        verify_directory_tree(request, lambda target: kernel.GetFileAttributesW(extended(target)), verify_acl, extended)
         return  # No SetNamedSecurityInfoW and no source/configuration reads.
 
     path, action = request.get('path'), request.get('action')

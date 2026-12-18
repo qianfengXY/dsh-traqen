@@ -117,6 +117,8 @@ def project(data, inputs, original, index, snapshot, directory, cache, previous,
         if not a or not b:
             continue
         def snippet(root, ev):
+            from runtime.viewer.winpaths import io_path
+            root = io_path(root)
             target = (root / ev['file']).resolve(strict=True)
             target.relative_to(root.resolve())
             return ''.join(target.read_text().splitlines(keepends=True)[ev['startLine']-1:ev['endLine']])

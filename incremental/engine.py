@@ -316,12 +316,16 @@ class Engine:
         roots = [self.options[i + 1].rstrip('/') for i, option in enumerate(self.options[:-1]) if option in ('--scan-root', '--source-root', '--test-root')]
         def authorized(name):
             return JAVA.fullmatch(name) and ('--discover-roots' in self.options or not roots or any(name.startswith(root + '/') for root in roots))
-        java = {name: entry for name, entry in tree.items() if authorized(name) and (snapshot / name).is_file()}
+        source_tree = snapshot
+        if os.name == 'nt':
+            from viewer.winpaths import io_path
+            source_tree = io_path(snapshot)
+        java = {name: entry for name, entry in tree.items() if authorized(name) and (source_tree / name).is_file()}
         if any(authorized(name) and name not in java for name in tree):
             reason = 'archive-filtered-source'
         transformed = False
         for name, entry in java.items():
-            content = (snapshot / name).read_bytes()
+            content = (source_tree / name).read_bytes()
             git_hash = hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
             if len(entry['blob']) != 40 or git_hash != entry['blob']:
                 transformed = True

@@ -104,6 +104,9 @@ def archive_parts(name, windows=None):
 
 def extract(command, env, commit, patterns, out, *, windows=None, project_prefix=''):
     windows = os.name == 'nt' if windows is None else windows
+    if os.name == 'nt':
+        from runtime.viewer.winpaths import io_path
+        out = io_path(out)
     process = subprocess.Popen([*command, 'archive', '--format=tar', commit, '--', *patterns],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     try:
@@ -226,7 +229,11 @@ def snapshot(repo, commit, out):
             # Verify the exact plugin-owned target before TemporaryDirectory cleanup.
             if trusted.resolve(strict=True) != trusted or trusted.parent != out.parent.resolve():
                 raise ValueError('temporary Git directory changed')
-    for base, dirs, _files in os.walk(out, topdown=False):
+    tree = out
+    if os.name == 'nt':
+        from runtime.viewer.winpaths import io_path
+        tree = io_path(out)
+    for base, dirs, _files in os.walk(tree, topdown=False):
         for name in dirs:
             Path(base, name).chmod(0o555)
     out.chmod(0o555)

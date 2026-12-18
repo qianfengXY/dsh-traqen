@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import fingerprint_bundle as bundle
+from runtime.viewer.winpaths import io_path
 from owned_inputs import RawIndex, index_summary, hash_owned
 from java_failure import run_owned_java, save_receipt
 
@@ -36,6 +37,8 @@ def java_run(java, arguments, cache, heap='2g'):
     # Preserve the minimal allowlist; never inherit model/provider configuration.
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
     source = Path(arguments[arguments.index('--repo-root')+1]) if '--repo-root' in arguments else None
+    if source:
+        source = io_path(source)
     count = sum(1 for file in source.rglob('*.java') if not file.is_symlink() and JAVA.fullmatch(file.relative_to(source).as_posix())) if source else 0
     timeout = min(6 * 3600, max(180, 60 + count))  # follows the file count; 30 minutes capped ~1,700 files
     try:
@@ -133,8 +136,9 @@ def fingerprints(index, snapshot, directory, cache, java, prefix='', *, force=Fa
             return validated if include_facts else validated[0]
         except bundle.BundleValidationError:
             pass
-    files = sorted(p.relative_to(snapshot).as_posix() for p in snapshot.rglob('*.java')
-                   if not p.is_symlink() and JAVA.fullmatch(p.relative_to(snapshot).as_posix()))
+    tree = io_path(snapshot)
+    files = sorted(p.relative_to(tree).as_posix() for p in tree.rglob('*.java')
+                   if not p.is_symlink() and JAVA.fullmatch(p.relative_to(tree).as_posix()))
     _atomic_json(request, files, cache)
     # Fresh destination: failed Java must never accidentally reuse old facts.
     fd, temporary = tempfile.mkstemp(prefix='.' + prefix + 'file-facts-', suffix='.json', dir=directory)
@@ -230,7 +234,7 @@ def main(*, cli=False):
         result = PluginEngine(args.repo,cache,args.java,directory/'analyzer-progress.json',heap=args.java_heap).run(args.commit)
         source = Path(result['indexPath'])
         shutil.copyfile(source, directory / 'index.json')
-        shutil.copytree(Path(result['snapshotPath']), directory / 'snapshot')
+        shutil.copytree(io_path(Path(result['snapshotPath'])), io_path(directory / 'snapshot'))
         shutil.copyfile(Path(result['snapshotPath']).parent / 'snapshot-source.json', directory / 'snapshot-source.json')
         computation = {'path': 'experimental-shadow', 'engineMode': result['mode'], 'reason': result['reason'],
                        'shadow': result['shadow'], 'elapsedMs': result['totalMs'],
@@ -265,7 +269,7 @@ def main(*, cli=False):
             def methods(files):
                 return {(m['className'],m['methodName'],json.dumps(m['parameterTypes'])):m['sha256'] for f in files.values() for m in f.get('methods',[])}
             a,b=methods(before),methods(after)
-            changed=sum(1 for f in set(before)|set(after) if not (previous/'snapshot'/f).is_file() or not (directory/'snapshot'/f).is_file() or hash_owned(previous/'snapshot'/f, cache)!=hash_owned(directory/'snapshot'/f, cache))
+            changed=sum(1 for f in set(before)|set(after) if not io_path(previous/'snapshot'/f).is_file() or not io_path(directory/'snapshot'/f).is_file() or hash_owned(previous/'snapshot'/f, cache)!=hash_owned(directory/'snapshot'/f, cache))
             known=all(f.get('supported') for f in [*before.values(),*after.values()])
             delta={'changedJavaFiles':changed,'affectedMethods':sum(a.get(k)!=b.get(k) for k in set(a)|set(b)) if known else None,'methodBasis':'current AST content fingerprints','methodCountKnown':known}
     print(json.dumps({'ok':True,'computation':computation,'incremental':delta}))
